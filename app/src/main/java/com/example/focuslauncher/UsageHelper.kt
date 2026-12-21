@@ -31,8 +31,8 @@ object UsageHelper {
     }.timeInMillis
 
     /**
-     * Walks today's usage events and adds up the time each app spent in the foreground.
-     * Events are tracked per activity, so switching screens inside one app is counted correctly.
+     * Adds up how long each app was in the foreground today, from the usage event log.
+     * Events are tracked per activity, so moving between screens inside one app is handled.
      */
     @Suppress("DEPRECATION")
     fun snapshot(context: Context): Snapshot {
@@ -60,7 +60,7 @@ object UsageHelper {
         }
 
         // Only the most recently opened activity is really on screen; older open entries
-        // are stale (e.g. an app that was force-stopped), so they are ignored.
+        // are stale (for example an app that was force-stopped), so they are ignored.
         var foreground: String? = null
         val latest = open.maxByOrNull { it.value }
         if (latest != null) {

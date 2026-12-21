@@ -1,17 +1,18 @@
 package com.example.focuslauncher
 
-import android.content.ComponentName
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -57,15 +58,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                LauncherScreen()
+                MainScreen()
             }
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------
-// Data
-// ---------------------------------------------------------------------------------------
 
 private data class AppEntry(val label: String, val pkg: String)
 
@@ -73,8 +70,8 @@ private data class AppState(val app: AppEntry, val limitMin: Int, val usedMs: Lo
     val overLimit: Boolean get() = limitMin > 0 && usedMs >= limitMin * 60_000L
 }
 
-private data class Setup(val usage: Boolean, val accessibility: Boolean, val defaultHome: Boolean) {
-    val complete: Boolean get() = usage && accessibility && defaultHome
+private data class Setup(val usage: Boolean, val overlay: Boolean, val notifications: Boolean) {
+    val complete: Boolean get() = usage && overlay
 }
 
 private fun loadApps(context: Context): List<AppEntry> {
@@ -87,61 +84,50 @@ private fun loadApps(context: Context): List<AppEntry> {
         .sortedBy { it.label.lowercase() }
 }
 
-private fun isAccessibilityOn(context: Context): Boolean {
-    val enabled = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ) ?: return false
-    val me = ComponentName(context, BlockerService::class.java)
-    return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
-}
-
-private fun isDefaultHome(context: Context): Boolean {
-    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-    val info = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
-    return info?.activityInfo?.packageName == context.packageName
-}
+private fun notificationsAllowed(context: Context): Boolean =
+    Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
 
 private fun load(context: Context, store: LimitStore): Pair<List<AppState>, Setup> {
     val hasUsage = UsageHelper.hasUsageAccess(context)
     val totals = if (hasUsage) UsageHelper.snapshot(context).totals else emptyMap()
     val limits = store.all()
-    val apps = loadApps(context).map {
-        AppState(it, limits[it.pkg] ?: 0, totals[it.pkg] ?: 0L)
-    }
-    return apps to Setup(hasUsage, isAccessibilityOn(context), isDefaultHome(context))
+    val apps = loadApps(context).map { AppState(it, limits[it.pkg] ?: 0, totals[it.pkg] ?: 0L) }
+    val setup = Setup(hasUsage, Settings.canDrawOverlays(context), notificationsAllowed(context))
+    // Limited apps first, then the rest alphabetically.
+    return apps.sortedWith(compareByDescending<AppState> { it.limitMin > 0 }.thenBy { it.app.label.lowercase() }) to setup
 }
 
-// ---------------------------------------------------------------------------------------
-// UI
-// ---------------------------------------------------------------------------------------
-
 @Composable
-private fun LauncherScreen() {
+private fun MainScreen() {
     val context = LocalContext.current
     val store = remember { LimitStore(context) }
 
     var apps by remember { mutableStateOf(emptyList<AppState>()) }
-    var setup by remember { mutableStateOf(Setup(usage = true, accessibility = true, defaultHome = true)) }
+    var setup by remember { mutableStateOf(Setup(usage = true, overlay = true, notifications = true)) }
     var editing by remember { mutableStateOf<AppState?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
-    // Refresh when the screen is visible: on open, every 15 seconds, and after a limit changes.
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner, reloadKey) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                val (loadedApps, loadedSetup) = withContext(Dispatchers.Default) { load(context, store) }
+                val (loadedApps, loadedSetup) =
+                    withContext(Dispatchers.Default) { load(context, store) }
                 apps = loadedApps
                 setup = loadedSetup
+                // Start the monitor as soon as the two required permissions are on.
+                if (loadedSetup.complete) {
+                    try {
+                        MonitorService.start(context)
+                    } catch (_: Exception) {
+                    }
+                }
                 delay(15_000)
             }
         }
     }
-
-    // Apps that reached their limit are simply not shown until midnight.
-    val visible = apps.filter { !it.overLimit }
-    val hiddenCount = apps.size - visible.size
 
     Column(
         modifier = Modifier
@@ -150,44 +136,27 @@ private fun LauncherScreen() {
             .padding(horizontal = 16.dp)
     ) {
         Text(
-            text = "Focus Launcher",
+            text = "Focus Limits",
             style = MaterialTheme.typography.headlineMedium,
             color = Color.White,
-            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
+            modifier = Modifier.padding(top = 24.dp, bottom = 8.dp)
         )
 
-        if (!setup.complete) {
+        if (!setup.complete || !setup.notifications) {
             SetupCard(setup)
+        } else {
+            Text(
+                text = "Running. Tap an app to set its daily limit.",
+                color = Color(0xFF81C784),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
         }
 
         LazyColumn(modifier = Modifier.weight(1f)) {
-            items(visible, key = { it.app.pkg }) { state ->
-                AppItem(
-                    state = state,
-                    onOpen = {
-                        context.packageManager.getLaunchIntentForPackage(state.app.pkg)
-                            ?.let { context.startActivity(it) }
-                    },
-                    onEdit = { editing = state }
-                )
+            items(apps, key = { it.app.pkg }) { state ->
+                AppItem(state, onClick = { editing = state })
             }
-        }
-
-        if (hiddenCount > 0) {
-            Text(
-                text = if (hiddenCount == 1) "1 app hidden until midnight"
-                else "$hiddenCount apps hidden until midnight",
-                color = Color.Gray,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(vertical = 12.dp)
-            )
-        } else {
-            Text(
-                text = "Long-press an app to set a daily limit",
-                color = Color.Gray,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(vertical = 12.dp)
-            )
         }
     }
 
@@ -221,7 +190,7 @@ private fun LauncherScreen() {
                             store.setLimit(state.app.pkg, 0)
                             editing = null
                             reloadKey++
-                        }) { Text("Remove limit") }
+                        }) { Text("Remove") }
                     }
                     TextButton(onClick = { editing = null }) { Text("Cancel") }
                 }
@@ -230,30 +199,29 @@ private fun LauncherScreen() {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppItem(state: AppState, onOpen: () -> Unit, onEdit: () -> Unit) {
+private fun AppItem(state: AppState, onClick: () -> Unit) {
     val context = LocalContext.current
     val icon = remember(state.app.pkg) {
         runCatching {
-            context.packageManager.getApplicationIcon(state.app.pkg)
-                .toBitmap(96, 96)
-                .asImageBitmap()
+            context.packageManager.getApplicationIcon(state.app.pkg).toBitmap(96, 96).asImageBitmap()
         }.getOrNull()
     }
 
-    val subtitle = if (state.limitMin == 0) {
-        "No limit"
-    } else {
-        val leftMs = (state.limitMin * 60_000L - state.usedMs).coerceAtLeast(0L)
-        val leftMin = (leftMs + 59_999L) / 60_000L
-        "Limit ${state.limitMin} min  ·  $leftMin min left"
+    val subtitle = when {
+        state.limitMin == 0 -> "No limit"
+        state.overLimit -> "Limit ${state.limitMin} min  ·  time is up for today"
+        else -> {
+            val leftMs = state.limitMin * 60_000L - state.usedMs
+            val leftMin = (leftMs + 59_999L) / 60_000L
+            "Limit ${state.limitMin} min  ·  $leftMin min left"
+        }
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onOpen, onLongClick = onEdit)
+            .clickable(onClick = onClick)
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -264,7 +232,11 @@ private fun AppItem(state: AppState, onOpen: () -> Unit, onEdit: () -> Unit) {
         }
         Column(modifier = Modifier.padding(start = 16.dp)) {
             Text(state.app.label, color = Color.White, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+            Text(
+                subtitle,
+                color = if (state.overLimit) Color(0xFFE57373) else Color.Gray,
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }
@@ -278,32 +250,33 @@ private fun SetupCard(setup: Setup) {
             .padding(bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = "Finish setup",
-            color = Color(0xFFFFB74D),
-            style = MaterialTheme.typography.titleSmall
-        )
+        Text("Finish setup", color = Color(0xFFFFB74D), style = MaterialTheme.typography.titleSmall)
         if (!setup.usage) {
-            SetupButton("1. Allow usage access") {
-                context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-            }
+            Button(
+                onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("1. Allow usage access") }
         }
-        if (!setup.accessibility) {
-            SetupButton("2. Turn on the Accessibility blocker") {
-                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
+        if (!setup.overlay) {
+            Button(
+                onClick = {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("2. Allow display over other apps") }
         }
-        if (!setup.defaultHome) {
-            SetupButton("3. Set as default home app") {
-                context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
-            }
+        if (!setup.notifications && context is ComponentActivity) {
+            Button(
+                onClick = {
+                    context.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("3. Allow notifications (keeps it running)") }
         }
-    }
-}
-
-@Composable
-private fun SetupButton(label: String, onClick: () -> Unit) {
-    Button(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Text(label)
     }
 }

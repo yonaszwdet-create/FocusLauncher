@@ -1,32 +1,23 @@
-# Focus Launcher
+# Focus Limits
 
-An Android home-screen launcher that limits daily time in apps like Facebook, TikTok and Instagram.
-When an app reaches its daily limit it disappears from the app list until midnight.
+Sets a daily time limit for apps like Facebook, TikTok and Instagram. It works with your normal
+home screen (for example Samsung One UI), so you do not need to change your launcher.
 
 ## How it works
 
-1. **Launcher** (`MainActivity`) lists installed apps. Long-press an app to set a daily limit in minutes.
-2. **Usage tracking** (`UsageHelper`) reads today's foreground time per app from `UsageStatsManager`.
-3. **Hiding**: apps over their limit are removed from the list. The list refreshes every 15 seconds while visible.
-4. **Backup blocker** (`BlockerService`, an Accessibility service) sends the user Home if a limited app is
-   opened another way (Recents, notification) or passes its limit while open.
+1. Open the app and tap an app in the list to set its daily limit in minutes.
+2. A small background service checks every 2 seconds which app is open, using Android usage access.
+3. When an app reaches its limit, a full-screen "Time's up" screen covers it and you are sent
+   to the home screen. The app works again after midnight.
 
-## Build and run
+## Setup on the phone
 
-1. Open the `FocusLauncher` folder in Android Studio (Koala or newer) and let Gradle sync.
-2. Run on a phone (Android 8.0+).
-3. Follow the "Finish setup" buttons on the first screen:
-   - Allow usage access
-   - Turn on the Accessibility blocker
-   - Set Focus Launcher as the default home app
-4. Long-press an app and set a daily limit.
+1. Allow usage access.
+2. Allow display over other apps.
+3. Allow notifications (Android 13+), so Android keeps the service alive.
+4. Samsung: Settings > Battery > Background usage limits > Never sleeping apps > add Focus Limits.
 
-## Notes
+## Build
 
-- On Xiaomi, Tecno, Infinix and Samsung phones, turn off battery optimization for this app so the blocker
-  is not killed in the background.
-- The limit can be changed or removed by long-pressing a visible app. To make that harder, add a PIN
-  before the limit dialog.
-- Google Play requires a clear disclosure and a declaration form for Accessibility Service use.
-- Stronger hiding (the app disappears from every launcher) needs the Device Owner approach, which is a
-  separate setup.
+Push to `main`. GitHub Actions builds the debug APK. Download it from the Actions run, under
+Artifacts. Or open the folder in Android Studio and run it.

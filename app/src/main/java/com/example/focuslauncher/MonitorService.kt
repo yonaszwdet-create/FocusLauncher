@@ -1,0 +1,178 @@
+package com.example.focuslauncher
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * Runs in the background (with a small notification) and checks every two seconds which app
+ * is open. When an app has used up its daily limit, a full-screen "Time's up" screen is shown
+ * over it and the user is sent to the home screen. Works with any launcher, including One UI.
+ */
+class MonitorService : Service() {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var store: LimitStore
+    private var overlay: View? = null
+    private var blockedPkg: String? = null
+
+    private val tick = object : Runnable {
+        override fun run() {
+            try {
+                check()
+            } catch (_: Exception) {
+            }
+            handler.postDelayed(this, 2_000)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        store = LimitStore(this)
+        startForeground(NOTIFICATION_ID, buildNotification())
+        handler.post(tick)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        removeOverlay()
+        super.onDestroy()
+    }
+
+    private fun check() {
+        if (!UsageHelper.hasUsageAccess(this)) return
+        val snapshot = UsageHelper.snapshot(this)
+        val pkg = snapshot.foreground
+
+        // Take the screen down as soon as the user is no longer in the blocked app.
+        if (overlay != null && pkg != blockedPkg) {
+            removeOverlay()
+        }
+        if (pkg == null || pkg == packageName) return
+
+        val limitMin = store.getLimit(pkg)
+        if (limitMin <= 0) return
+        val usedMs = snapshot.totals[pkg] ?: 0L
+        if (usedMs < limitMin * 60_000L) return
+
+        // Limit reached: cover the app and send the user home.
+        if (overlay == null && Settings.canDrawOverlays(this)) {
+            showOverlay(pkg, limitMin)
+        }
+        goHome()
+    }
+
+    private fun goHome() {
+        val home = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_HOME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(home)
+    }
+
+    private fun showOverlay(pkg: String, limitMin: Int) {
+        val label = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) {
+            pkg
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#F2000000"))
+            setPadding(64, 64, 64, 64)
+        }
+        root.addView(TextView(this).apply {
+            text = "Time's up"
+            textSize = 32f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        })
+        root.addView(TextView(this).apply {
+            text = "You used $label for $limitMin min today.\nIt opens again tomorrow."
+            textSize = 16f
+            setTextColor(Color.parseColor("#BBBBBB"))
+            gravity = Gravity.CENTER
+            setPadding(0, 24, 0, 48)
+        })
+        root.addView(Button(this).apply {
+            text = "Go to home screen"
+            setOnClickListener {
+                goHome()
+                removeOverlay()
+            }
+        })
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        try {
+            (getSystemService(Context.WINDOW_SERVICE) as WindowManager).addView(root, params)
+            overlay = root
+            blockedPkg = pkg
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun removeOverlay() {
+        overlay?.let {
+            try {
+                (getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(it)
+            } catch (_: Exception) {
+            }
+        }
+        overlay = null
+        blockedPkg = null
+    }
+
+    private fun buildNotification(): Notification {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Limits running", NotificationManager.IMPORTANCE_MIN)
+            )
+        }
+        return Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("Focus Limits is running")
+            .setContentText("Watching your app time limits")
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "monitor"
+        private const val NOTIFICATION_ID = 1
+
+        fun start(context: Context) {
+            context.startForegroundService(Intent(context, MonitorService::class.java))
+        }
+    }
+}
