@@ -8,7 +8,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 
 /**
- * Looks at the last 7 days of usage and finds bad habits. Everything runs on the phone,
+ * Looks at the last 7 days of usage and finds bad habits, for one app (onlyPkg) or all apps. Everything runs on the phone,
  * with fixed rules, and no data leaves the device.
  *
  * Habits it looks for:
@@ -37,7 +37,7 @@ object HabitAnalyzer {
     private const val NIGHT_MIN = 10
 
     @Suppress("DEPRECATION")
-    fun analyze(context: Context): List<Insight> {
+    fun analyze(context: Context, onlyPkg: String? = null): List<Insight> {
         if (!UsageHelper.hasUsageAccess(context)) return emptyList()
 
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
@@ -98,6 +98,7 @@ object HabitAnalyzer {
 
         val result = ArrayList<Insight>()
         for ((pkg, totalMs) in total) {
+            if (onlyPkg != null && pkg != onlyPkg) continue
             if (pkg == context.packageName || pkg == homePkg) continue
             if (pm.getLaunchIntentForPackage(pkg) == null) continue
             val info = try {
@@ -107,7 +108,7 @@ object HabitAnalyzer {
             }
             val isSystem = info.flags and ApplicationInfo.FLAG_SYSTEM != 0 &&
                 info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP == 0
-            if (isSystem) continue
+            if (isSystem && onlyPkg == null) continue
 
             val avgMin = (totalMs / days / 60_000L).toInt()
             val opensPerDay = (opens[pkg] ?: 0) / days
@@ -127,11 +128,27 @@ object HabitAnalyzer {
                 reasons.add("used at night")
                 limit = minOf(limit, avgMin * 90 / 100)
             }
-            if (reasons.isEmpty()) continue
+            val label = pm.getApplicationLabel(info).toString()
+            if (reasons.isEmpty()) {
+                // For a single app, still report the numbers, with no suggested limit.
+                if (onlyPkg != null) {
+                    result.add(Insight(pkg, label, avgMin, opensPerDay, nightMin, reasons, 0))
+                }
+                continue
+            }
 
             val rounded = (((limit + 2) / 5) * 5).coerceAtLeast(15)
-            val label = pm.getApplicationLabel(info).toString()
             result.add(Insight(pkg, label, avgMin, opensPerDay, nightMin, reasons, rounded))
+        }
+
+        // The chosen app has no recorded use at all.
+        if (onlyPkg != null && result.isEmpty()) {
+            val label = try {
+                pm.getApplicationLabel(pm.getApplicationInfo(onlyPkg, 0)).toString()
+            } catch (_: Exception) {
+                onlyPkg
+            }
+            result.add(Insight(onlyPkg, label, 0, 0, 0, emptyList(), 0))
         }
         return result.sortedByDescending { it.avgMin }
     }

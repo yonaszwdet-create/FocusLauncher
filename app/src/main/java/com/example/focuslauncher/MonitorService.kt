@@ -92,7 +92,7 @@ class MonitorService : Service() {
 
     /** Once a day, re-reads the last 7 days of use and updates the automatic limits. */
     private fun runSmartIfDue() {
-        if (analyzing || !store.smartOn || store.lastRun == UsageHelper.startOfToday()) return
+        if (analyzing || store.smartApps().isEmpty() || store.lastRun == UsageHelper.startOfToday()) return
         analyzing = true
         Thread {
             try {

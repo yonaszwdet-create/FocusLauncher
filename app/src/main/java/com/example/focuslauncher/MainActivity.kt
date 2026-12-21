@@ -22,13 +22,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -69,7 +70,12 @@ class MainActivity : ComponentActivity() {
 
 private data class AppEntry(val label: String, val pkg: String)
 
-private data class AppState(val app: AppEntry, val limitMin: Int, val usedMs: Long) {
+private data class AppState(
+    val app: AppEntry,
+    val limitMin: Int,
+    val usedMs: Long,
+    val smart: Boolean
+) {
     val overLimit: Boolean get() = limitMin > 0 && usedMs >= limitMin * 60_000L
 }
 
@@ -96,10 +102,15 @@ private fun load(context: Context, store: LimitStore): Pair<List<AppState>, Setu
     val hasUsage = UsageHelper.hasUsageAccess(context)
     val totals = if (hasUsage) UsageHelper.snapshot(context).totals else emptyMap()
     val limits = store.all()
-    val apps = loadApps(context).map { AppState(it, limits[it.pkg] ?: 0, totals[it.pkg] ?: 0L) }
+    val apps = loadApps(context).map {
+        AppState(it, limits[it.pkg] ?: 0, totals[it.pkg] ?: 0L, store.isSmart(it.pkg))
+    }
     val setup = Setup(hasUsage, Settings.canDrawOverlays(context), notificationsAllowed(context))
     // Limited apps first, then the rest alphabetically.
-    return apps.sortedWith(compareByDescending<AppState> { it.limitMin > 0 }.thenBy { it.app.label.lowercase() }) to setup
+    val sorted = apps.sortedWith(
+        compareByDescending<AppState> { it.limitMin > 0 }.thenBy { it.app.label.lowercase() }
+    )
+    return sorted to setup
 }
 
 @Composable
@@ -111,26 +122,8 @@ private fun MainScreen() {
     var setup by remember { mutableStateOf(Setup(usage = true, overlay = true, notifications = true)) }
     var editing by remember { mutableStateOf<AppState?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
-
-    val scope = rememberCoroutineScope()
-    var smartOn by remember { mutableStateOf(store.smartOn) }
     var bedtimeOn by remember { mutableStateOf(store.bedtimeOn) }
-    var insights by remember { mutableStateOf<List<HabitAnalyzer.Insight>?>(null) }
-    var analyzing by remember { mutableStateOf(false) }
-
-    val analyze: (Boolean) -> Unit = { applyAfter ->
-        scope.launch {
-            analyzing = true
-            val result = withContext(Dispatchers.Default) { HabitAnalyzer.analyze(context) }
-            insights = result
-            if (applyAfter) {
-                SmartLimits.apply(result, store)
-                store.lastRun = UsageHelper.startOfToday()
-                reloadKey++
-            }
-            analyzing = false
-        }
-    }
+    val scope = rememberCoroutineScope()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner, reloadKey) {
@@ -169,7 +162,7 @@ private fun MainScreen() {
             SetupCard(setup)
         } else {
             Text(
-                text = "Running. Tap an app to set its daily limit.",
+                text = "Running. Tap an app to set a limit or analyze it.",
                 color = Color(0xFF81C784),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(bottom = 8.dp)
@@ -178,29 +171,10 @@ private fun MainScreen() {
 
         LazyColumn(modifier = Modifier.weight(1f)) {
             item {
-                SmartCard(
-                    smartOn = smartOn,
-                    bedtimeOn = bedtimeOn,
-                    insights = insights,
-                    analyzing = analyzing,
-                    onSmart = {
-                        smartOn = it
-                        store.smartOn = it
-                        // Turning it on analyzes right away and sets limits for bad habits.
-                        if (it) analyze(true)
-                    },
-                    onBedtime = {
-                        bedtimeOn = it
-                        store.bedtimeOn = it
-                    },
-                    onAnalyze = { analyze(false) },
-                    onApply = {
-                        insights?.let { list ->
-                            SmartLimits.apply(list, store)
-                            reloadKey++
-                        }
-                    }
-                )
+                BedtimeCard(bedtimeOn) {
+                    bedtimeOn = it
+                    store.bedtimeOn = it
+                }
             }
             items(apps, key = { it.app.pkg }) { state ->
                 AppItem(state, onClick = { editing = state })
@@ -212,17 +186,63 @@ private fun MainScreen() {
         var text by remember(state.app.pkg) {
             mutableStateOf(if (state.limitMin > 0) state.limitMin.toString() else "")
         }
+        var result by remember(state.app.pkg) { mutableStateOf<HabitAnalyzer.Insight?>(null) }
+        var busy by remember(state.app.pkg) { mutableStateOf(false) }
+
         AlertDialog(
             onDismissRequest = { editing = null },
             title = { Text(state.app.label) },
             text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it.filter(Char::isDigit).take(4) },
-                    label = { Text("Daily limit (minutes)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it.filter(Char::isDigit).take(4) },
+                        label = { Text("Daily limit (minutes)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+
+                    // Smart limit: looks at this one app only.
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                result = withContext(Dispatchers.Default) {
+                                    HabitAnalyzer.analyze(context, state.app.pkg).firstOrNull()
+                                }
+                                busy = false
+                            }
+                        }
+                    ) { Text(if (busy) "Analyzing..." else "Analyze this app") }
+
+                    result?.let { r ->
+                        Text(
+                            "Last 7 days: ${r.avgMin} min/day, ${r.opensPerDay} opens/day, " +
+                                "${r.nightMin} min/day at night",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (r.suggestedLimit > 0) {
+                            Text(
+                                "Habit found: " + r.reasons.joinToString(", "),
+                                color = Color(0xFFFFB74D),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Button(onClick = {
+                                store.setAutoLimit(state.app.pkg, r.suggestedLimit)
+                                store.setSmart(state.app.pkg, true)
+                                editing = null
+                                reloadKey++
+                            }) { Text("Use ${r.suggestedLimit} min, adjust daily") }
+                        } else {
+                            Text(
+                                "No bad habit found for this app.",
+                                color = Color(0xFF81C784),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -256,13 +276,14 @@ private fun AppItem(state: AppState, onClick: () -> Unit) {
         }.getOrNull()
     }
 
+    val smartTag = if (state.smart) "  ·  smart" else ""
     val subtitle = when {
         state.limitMin == 0 -> "No limit"
-        state.overLimit -> "Limit ${state.limitMin} min  ·  time is up for today"
+        state.overLimit -> "Limit ${state.limitMin} min  ·  time is up for today$smartTag"
         else -> {
             val leftMs = state.limitMin * 60_000L - state.usedMs
             val leftMin = (leftMs + 59_999L) / 60_000L
-            "Limit ${state.limitMin} min  ·  $leftMin min left"
+            "Limit ${state.limitMin} min  ·  $leftMin min left$smartTag"
         }
     }
 
@@ -286,6 +307,28 @@ private fun AppItem(state: AppState, onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall
             )
         }
+    }
+}
+
+@Composable
+private fun BedtimeCard(bedtimeOn: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp)
+            .background(Color(0xFF1C1B1F), RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Bedtime lock", color = Color.White, style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Apps with a limit stay locked from 23:00 to 05:00.",
+                color = Color.Gray,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        Switch(checked = bedtimeOn, onCheckedChange = onChange)
     }
 }
 
@@ -325,81 +368,6 @@ private fun SetupCard(setup: Setup) {
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("3. Allow notifications (keeps it running)") }
-        }
-    }
-}
-
-@Composable
-private fun SmartCard(
-    smartOn: Boolean,
-    bedtimeOn: Boolean,
-    insights: List<HabitAnalyzer.Insight>?,
-    analyzing: Boolean,
-    onSmart: (Boolean) -> Unit,
-    onBedtime: (Boolean) -> Unit,
-    onAnalyze: () -> Unit,
-    onApply: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 12.dp)
-            .background(Color(0xFF1C1B1F), androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Smart limits", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Finds heavy, night and compulsive use in the last 7 days and sets limits for you. Runs on the phone.",
-                    color = Color.Gray,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            Switch(checked = smartOn, onCheckedChange = onSmart)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Bedtime lock", color = Color.White, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "Apps with a limit stay locked from 23:00 to 05:00.",
-                    color = Color.Gray,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            Switch(checked = bedtimeOn, onCheckedChange = onBedtime)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onAnalyze, enabled = !analyzing) {
-                Text(if (analyzing) "Analyzing..." else "Analyze my habits")
-            }
-            if (!insights.isNullOrEmpty()) {
-                TextButton(onClick = onApply) { Text("Apply limits") }
-            }
-        }
-        if (insights != null) {
-            if (insights.isEmpty()) {
-                Text(
-                    "No bad habits found in the last 7 days. If usage access was just turned on, check again tomorrow.",
-                    color = Color(0xFF81C784),
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            for (item in insights.take(8)) {
-                Column {
-                    Text(
-                        "${item.label}: ${item.avgMin} min/day, ${item.opensPerDay} opens/day",
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        item.reasons.joinToString(", ") + "  ->  limit ${item.suggestedLimit} min",
-                        color = Color(0xFFFFB74D),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
         }
     }
 }

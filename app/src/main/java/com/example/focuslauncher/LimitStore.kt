@@ -22,6 +22,7 @@ class LimitStore(context: Context) {
             if (minutes <= 0) remove(pkg) else putInt(pkg, minutes)
         }.apply()
         setAuto(pkg, false)
+        setSmart(pkg, false)
     }
 
     /** A limit chosen by smart mode. */
@@ -42,9 +43,16 @@ class LimitStore(context: Context) {
         meta.edit().putStringSet("auto", set).apply()
     }
 
-    var smartOn: Boolean
-        get() = meta.getBoolean("smart", false)
-        set(value) = meta.edit().putBoolean("smart", value).apply()
+    /** Apps whose limit is re-calculated every day from their own usage. */
+    fun smartApps(): Set<String> = meta.getStringSet("smartApps", emptySet()) ?: emptySet()
+
+    fun isSmart(pkg: String): Boolean = smartApps().contains(pkg)
+
+    fun setSmart(pkg: String, on: Boolean) {
+        val set = HashSet(smartApps())
+        if (on) set.add(pkg) else set.remove(pkg)
+        meta.edit().putStringSet("smartApps", set).apply()
+    }
 
     /** When on, apps that have a limit are locked from 23:00 to 05:00. */
     var bedtimeOn: Boolean

@@ -22,15 +22,17 @@ home screen (for example Samsung One UI), so you do not need to change your laun
 Push to `main`. GitHub Actions builds the debug APK. Download it from the Actions run, under
 Artifacts. Or open the folder in Android Studio and run it.
 
-## Smart limits
+## Smart limits (one app at a time)
 
-Turn on **Smart limits** in the app. It reads the last 7 days of usage on the phone and looks for:
+Tap an app, then tap **Analyze this app**. It reads the last 7 days of use of that one app, on the phone, and looks for:
 
 - heavy use: more than 60 minutes a day
-- compulsive checking: 50 or more opens a day
+- compulsive checking: 50 or more opens a day (with at least 20 minutes of use)
 - night use: 10 or more minutes a day between 23:00 and 05:00
 
-For each app with a bad habit it sets a daily limit (about 60 to 90 percent of the average).
-It runs again once a day, so the limit follows your habit. A limit you type by hand is never changed.
+If it finds a habit, it suggests a daily limit (about 60 to 90 percent of the average). Tap **Use N min, adjust daily**
+to accept it. The limit is then re-calculated once a day for that app only. Typing a limit by hand and saving turns
+the automatic adjusting off for that app.
+
 **Bedtime lock** blocks every app that has a limit from 23:00 to 05:00.
 It uses fixed rules on the phone. No data is sent anywhere.
