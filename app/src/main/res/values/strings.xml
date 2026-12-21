@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Focus Launcher</string>
+    <string name="accessibility_description">Closes apps that have reached their daily time limit.</string>
+</resources>
