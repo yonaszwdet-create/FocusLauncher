@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -36,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +53,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -109,6 +112,26 @@ private fun MainScreen() {
     var editing by remember { mutableStateOf<AppState?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
+    val scope = rememberCoroutineScope()
+    var smartOn by remember { mutableStateOf(store.smartOn) }
+    var bedtimeOn by remember { mutableStateOf(store.bedtimeOn) }
+    var insights by remember { mutableStateOf<List<HabitAnalyzer.Insight>?>(null) }
+    var analyzing by remember { mutableStateOf(false) }
+
+    val analyze: (Boolean) -> Unit = { applyAfter ->
+        scope.launch {
+            analyzing = true
+            val result = withContext(Dispatchers.Default) { HabitAnalyzer.analyze(context) }
+            insights = result
+            if (applyAfter) {
+                SmartLimits.apply(result, store)
+                store.lastRun = UsageHelper.startOfToday()
+                reloadKey++
+            }
+            analyzing = false
+        }
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner, reloadKey) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -154,6 +177,31 @@ private fun MainScreen() {
         }
 
         LazyColumn(modifier = Modifier.weight(1f)) {
+            item {
+                SmartCard(
+                    smartOn = smartOn,
+                    bedtimeOn = bedtimeOn,
+                    insights = insights,
+                    analyzing = analyzing,
+                    onSmart = {
+                        smartOn = it
+                        store.smartOn = it
+                        // Turning it on analyzes right away and sets limits for bad habits.
+                        if (it) analyze(true)
+                    },
+                    onBedtime = {
+                        bedtimeOn = it
+                        store.bedtimeOn = it
+                    },
+                    onAnalyze = { analyze(false) },
+                    onApply = {
+                        insights?.let { list ->
+                            SmartLimits.apply(list, store)
+                            reloadKey++
+                        }
+                    }
+                )
+            }
             items(apps, key = { it.app.pkg }) { state ->
                 AppItem(state, onClick = { editing = state })
             }
@@ -277,6 +325,81 @@ private fun SetupCard(setup: Setup) {
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("3. Allow notifications (keeps it running)") }
+        }
+    }
+}
+
+@Composable
+private fun SmartCard(
+    smartOn: Boolean,
+    bedtimeOn: Boolean,
+    insights: List<HabitAnalyzer.Insight>?,
+    analyzing: Boolean,
+    onSmart: (Boolean) -> Unit,
+    onBedtime: (Boolean) -> Unit,
+    onAnalyze: () -> Unit,
+    onApply: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp)
+            .background(Color(0xFF1C1B1F), androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Smart limits", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Finds heavy, night and compulsive use in the last 7 days and sets limits for you. Runs on the phone.",
+                    color = Color.Gray,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(checked = smartOn, onCheckedChange = onSmart)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Bedtime lock", color = Color.White, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Apps with a limit stay locked from 23:00 to 05:00.",
+                    color = Color.Gray,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(checked = bedtimeOn, onCheckedChange = onBedtime)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onAnalyze, enabled = !analyzing) {
+                Text(if (analyzing) "Analyzing..." else "Analyze my habits")
+            }
+            if (!insights.isNullOrEmpty()) {
+                TextButton(onClick = onApply) { Text("Apply limits") }
+            }
+        }
+        if (insights != null) {
+            if (insights.isEmpty()) {
+                Text(
+                    "No bad habits found in the last 7 days. If usage access was just turned on, check again tomorrow.",
+                    color = Color(0xFF81C784),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            for (item in insights.take(8)) {
+                Column {
+                    Text(
+                        "${item.label}: ${item.avgMin} min/day, ${item.opensPerDay} opens/day",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        item.reasons.joinToString(", ") + "  ->  limit ${item.suggestedLimit} min",
+                        color = Color(0xFFFFB74D),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
         }
     }
 }

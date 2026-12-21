@@ -33,10 +33,14 @@ class MonitorService : Service() {
     private var overlay: View? = null
     private var blockedPkg: String? = null
 
+    @Volatile
+    private var analyzing = false
+
     private val tick = object : Runnable {
         override fun run() {
             try {
                 check()
+                runSmartIfDue()
             } catch (_: Exception) {
             }
             handler.postDelayed(this, 2_000)
@@ -73,14 +77,31 @@ class MonitorService : Service() {
 
         val limitMin = store.getLimit(pkg)
         if (limitMin <= 0) return
+
+        // Bedtime locks every app that has a limit, from 23:00 to 05:00.
+        val bedtime = store.bedtimeOn && isBedtime()
         val usedMs = snapshot.totals[pkg] ?: 0L
-        if (usedMs < limitMin * 60_000L) return
+        if (!bedtime && usedMs < limitMin * 60_000L) return
 
         // Limit reached: cover the app and send the user home.
         if (overlay == null && Settings.canDrawOverlays(this)) {
-            showOverlay(pkg, limitMin)
+            showOverlay(pkg, limitMin, bedtime)
         }
         goHome()
+    }
+
+    /** Once a day, re-reads the last 7 days of use and updates the automatic limits. */
+    private fun runSmartIfDue() {
+        if (analyzing || !store.smartOn || store.lastRun == UsageHelper.startOfToday()) return
+        analyzing = true
+        Thread {
+            try {
+                SmartLimits.runIfDue(applicationContext, store)
+            } catch (_: Exception) {
+            } finally {
+                analyzing = false
+            }
+        }.start()
     }
 
     private fun goHome() {
@@ -90,7 +111,12 @@ class MonitorService : Service() {
         startActivity(home)
     }
 
-    private fun showOverlay(pkg: String, limitMin: Int) {
+    private fun isBedtime(): Boolean {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        return hour >= 23 || hour < 5
+    }
+
+    private fun showOverlay(pkg: String, limitMin: Int, bedtime: Boolean) {
         val label = try {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
         } catch (_: Exception) {
@@ -104,14 +130,18 @@ class MonitorService : Service() {
             setPadding(64, 64, 64, 64)
         }
         root.addView(TextView(this).apply {
-            text = "Time's up"
+            text = if (bedtime) "Bedtime" else "Time's up"
             textSize = 32f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
-            text = "You used $label for $limitMin min today.\nIt opens again tomorrow."
+            text = if (bedtime) {
+                "$label is locked from 23:00 to 05:00.\nTime to sleep."
+            } else {
+                "You used $label for $limitMin min today.\nIt opens again tomorrow."
+            }
             textSize = 16f
             setTextColor(Color.parseColor("#BBBBBB"))
             gravity = Gravity.CENTER

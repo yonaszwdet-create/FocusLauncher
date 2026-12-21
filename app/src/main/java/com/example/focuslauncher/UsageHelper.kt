@@ -23,7 +23,7 @@ object UsageHelper {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    private fun startOfToday(): Long = Calendar.getInstance().apply {
+    fun startOfToday(): Long = Calendar.getInstance().apply {
         set(Calendar.HOUR_OF_DAY, 0)
         set(Calendar.MINUTE, 0)
         set(Calendar.SECOND, 0)
