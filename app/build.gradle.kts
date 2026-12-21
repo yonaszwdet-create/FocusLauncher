@@ -7,17 +7,34 @@ android {
     namespace = "com.example.focuslauncher"
     compileSdk = 34
 
+    // Same key on every build, so a new APK installs over the old app as an update.
+    signingConfigs {
+        create("fixed") {
+            storeFile = file("focus-release.jks")
+            storePassword = "focus1234"
+            keyAlias = "focus"
+            keyPassword = "focus1234"
+        }
+    }
+
+    // GitHub passes the run number, so every build has a higher version than the last.
+    val buildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
+
     defaultConfig {
         applicationId = "com.example.focuslauncher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = buildNumber
+        versionName = "1.$buildNumber"
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fixed")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("fixed")
         }
     }
 
