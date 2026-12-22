@@ -146,6 +146,39 @@ class LimitStore(context: Context) {
         meta.edit().putBoolean("video_$key", on).apply()
     }
 
+    /** Minutes of video allowed per day across the blocked apps. 0 = no video at all. */
+    var videoAllowMin: Int
+        get() = meta.getInt("videoAllowMin", 0)
+        set(value) = meta.edit().putInt("videoAllowMin", value).apply()
+
+    fun videoUsedMs(): Long = meta.getLong("vu_" + UsageHelper.startOfToday(), 0L)
+
+    fun addVideoUsedMs(ms: Long) {
+        val k = "vu_" + UsageHelper.startOfToday()
+        meta.edit().putLong(k, meta.getLong(k, 0L) + ms).apply()
+    }
+
+    // Facebook test log: the last few screen snapshots, so detection can be tuned.
+    var fbDebug: Boolean
+        get() = meta.getBoolean("fbDebug", false)
+        set(value) = meta.edit().putBoolean("fbDebug", value).apply()
+
+    private fun fbEntries(): List<String> =
+        (meta.getString("fbLog", "") ?: "").split('\u0001').filter { it.isNotBlank() }
+
+    fun appendFbLog(entry: String) {
+        val list = (fbEntries() + entry).takeLast(5)
+        meta.edit().putString("fbLog", list.joinToString("\u0001")).apply()
+    }
+
+    fun fbLog(): String = fbEntries().joinToString("\n")
+
+    fun fbLogCount(): Int = fbEntries().size
+
+    fun clearFbLog() {
+        meta.edit().remove("fbLog").apply()
+    }
+
     fun addVideoBlock() {
         val k = "vb_" + UsageHelper.startOfToday()
         meta.edit().putInt(k, meta.getInt(k, 0) + 1).apply()

@@ -74,6 +74,16 @@ It works by looking for the screen elements a video screen has. Apps change thos
 so it can stop catching some videos after an app update and then needs adjusting (`VideoBlockerService.kt`).
 Android may also block the install of apps that use Accessibility: see "Play Protect" below.
 
+### Video time allowance
+
+Under the switches, choose **None**, **10 min**, **30 min** or **1 hour** of video per day. The time spent on a video screen
+(Shorts, Reels, video player) counts. When it is used up, video screens are blocked until tomorrow. **None** blocks every video.
+
+### Facebook test log
+
+Facebook hides the names of its screen elements, so detection can miss videos. Turn on **Facebook test log**, open Facebook,
+open a video, wait 3 seconds, return to the app and tap **Copy log**, then send the text so the rules can be fixed.
+
 ## Play Protect
 
 If the install is blocked: Play Store > profile picture > Play Protect > gear icon > turn off
