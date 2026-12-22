@@ -54,6 +54,64 @@ class LimitStore(context: Context) {
         meta.edit().putStringSet("smartApps", set).apply()
     }
 
+    // ---- Detox mode: social media and video apps fully locked for a number of days ----
+
+    fun detoxEnd(): Long = meta.getLong("detoxEnd", 0L)
+
+    fun detoxActive(): Boolean = System.currentTimeMillis() < detoxEnd()
+
+    fun detoxDays(): Int = meta.getInt("detoxDays", 0)
+
+    /** Starts today and lasts [days] full calendar days, ending at midnight. */
+    fun startDetox(days: Int) {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val start = cal.timeInMillis
+        cal.add(java.util.Calendar.DAY_OF_YEAR, days)
+        meta.edit()
+            .putLong("detoxStart", start)
+            .putLong("detoxEnd", cal.timeInMillis)
+            .putInt("detoxDays", days)
+            .apply()
+    }
+
+    fun stopDetox() {
+        meta.edit().putLong("detoxEnd", 0L).apply()
+    }
+
+    /** Which day of the detox it is today (1 for the first day). */
+    fun detoxDay(): Int {
+        val start = meta.getLong("detoxStart", 0L)
+        val day = ((System.currentTimeMillis() - start) / (24L * 60 * 60 * 1000)).toInt() + 1
+        return day.coerceIn(1, maxOf(1, detoxDays()))
+    }
+
+    /** Days left, counting today. */
+    fun detoxDaysLeft(): Int = (detoxDays() - detoxDay() + 1).coerceAtLeast(1)
+
+    /** Apps that stay open during detox. Telegram and WhatsApp are allowed by default. */
+    private fun exemptSet(): Set<String> {
+        if (!meta.getBoolean("exemptInit", false)) {
+            meta.edit()
+                .putStringSet("exempt", DetoxApps.DEFAULT_EXEMPT)
+                .putBoolean("exemptInit", true)
+                .apply()
+        }
+        return meta.getStringSet("exempt", emptySet()) ?: emptySet()
+    }
+
+    fun isDetoxExempt(pkg: String): Boolean = exemptSet().contains(pkg)
+
+    fun setDetoxExempt(pkg: String, on: Boolean) {
+        val set = HashSet(exemptSet())
+        if (on) set.add(pkg) else set.remove(pkg)
+        meta.edit().putStringSet("exempt", set).apply()
+    }
+
     /** When on, apps that have a limit are locked from 23:00 to 05:00. */
     var bedtimeOn: Boolean
         get() = meta.getBoolean("bedtime", false)

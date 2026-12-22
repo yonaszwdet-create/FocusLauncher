@@ -74,9 +74,21 @@ private data class AppState(
     val app: AppEntry,
     val limitMin: Int,
     val usedMs: Long,
-    val smart: Boolean
+    val smart: Boolean,
+    val locked: Boolean
 ) {
     val overLimit: Boolean get() = limitMin > 0 && usedMs >= limitMin * 60_000L
+}
+
+private data class DetoxInfo(val active: Boolean, val day: Int, val days: Int, val left: Int) {
+    companion object {
+        fun from(store: LimitStore) =
+            if (store.detoxActive()) {
+                DetoxInfo(true, store.detoxDay(), store.detoxDays(), store.detoxDaysLeft())
+            } else {
+                DetoxInfo(false, 0, 0, 0)
+            }
+    }
 }
 
 private data class Setup(val usage: Boolean, val overlay: Boolean, val notifications: Boolean) {
@@ -102,8 +114,10 @@ private fun load(context: Context, store: LimitStore): Pair<List<AppState>, Setu
     val hasUsage = UsageHelper.hasUsageAccess(context)
     val totals = if (hasUsage) UsageHelper.snapshot(context).totals else emptyMap()
     val limits = store.all()
+    val detoxOn = store.detoxActive()
     val apps = loadApps(context).map {
-        AppState(it, limits[it.pkg] ?: 0, totals[it.pkg] ?: 0L, store.isSmart(it.pkg))
+        val locked = detoxOn && DetoxApps.isTarget(context, it.pkg) && !store.isDetoxExempt(it.pkg)
+        AppState(it, limits[it.pkg] ?: 0, totals[it.pkg] ?: 0L, store.isSmart(it.pkg), locked)
     }
     val setup = Setup(hasUsage, Settings.canDrawOverlays(context), notificationsAllowed(context))
     // Limited apps first, then the rest alphabetically.
@@ -123,6 +137,8 @@ private fun MainScreen() {
     var editing by remember { mutableStateOf<AppState?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var bedtimeOn by remember { mutableStateOf(store.bedtimeOn) }
+    var detox by remember { mutableStateOf(DetoxInfo.from(store)) }
+    var confirmStop by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -133,6 +149,7 @@ private fun MainScreen() {
                     withContext(Dispatchers.Default) { load(context, store) }
                 apps = loadedApps
                 setup = loadedSetup
+                detox = DetoxInfo.from(store)
                 // Start the monitor as soon as the two required permissions are on.
                 if (loadedSetup.complete) {
                     try {
@@ -171,6 +188,18 @@ private fun MainScreen() {
 
         LazyColumn(modifier = Modifier.weight(1f)) {
             item {
+                DetoxCard(
+                    detox = detox,
+                    lockedCount = apps.count { it.locked },
+                    onStart = { days ->
+                        store.startDetox(days)
+                        detox = DetoxInfo.from(store)
+                        reloadKey++
+                    },
+                    onStop = { confirmStop = true }
+                )
+            }
+            item {
                 BedtimeCard(bedtimeOn) {
                     bedtimeOn = it
                     store.bedtimeOn = it
@@ -182,12 +211,32 @@ private fun MainScreen() {
         }
     }
 
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("Stop the detox?") },
+            text = { Text("You are on day ${detox.day} of ${detox.days}. Stopping now ends your streak.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    store.stopDetox()
+                    detox = DetoxInfo.from(store)
+                    confirmStop = false
+                    reloadKey++
+                }) { Text("Stop detox") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmStop = false }) { Text("Keep going") }
+            }
+        )
+    }
+
     editing?.let { state ->
         var text by remember(state.app.pkg) {
             mutableStateOf(if (state.limitMin > 0) state.limitMin.toString() else "")
         }
         var result by remember(state.app.pkg) { mutableStateOf<HabitAnalyzer.Insight?>(null) }
         var busy by remember(state.app.pkg) { mutableStateOf(false) }
+        var exempt by remember(state.app.pkg) { mutableStateOf(store.isDetoxExempt(state.app.pkg)) }
 
         AlertDialog(
             onDismissRequest = { editing = null },
@@ -201,6 +250,19 @@ private fun MainScreen() {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
                     )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Allow during detox",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Switch(checked = exempt, onCheckedChange = {
+                            exempt = it
+                            store.setDetoxExempt(state.app.pkg, it)
+                            reloadKey++
+                        })
+                    }
 
                     // Smart limit: looks at this one app only.
                     TextButton(
@@ -278,6 +340,7 @@ private fun AppItem(state: AppState, onClick: () -> Unit) {
 
     val smartTag = if (state.smart) "  ·  smart" else ""
     val subtitle = when {
+        state.locked -> "Locked for detox"
         state.limitMin == 0 -> "No limit"
         state.overLimit -> "Limit ${state.limitMin} min  ·  time is up for today$smartTag"
         else -> {
@@ -303,9 +366,53 @@ private fun AppItem(state: AppState, onClick: () -> Unit) {
             Text(state.app.label, color = Color.White, style = MaterialTheme.typography.titleMedium)
             Text(
                 subtitle,
-                color = if (state.overLimit) Color(0xFFE57373) else Color.Gray,
+                color = if (state.overLimit || state.locked) Color(0xFFE57373) else Color.Gray,
                 style = MaterialTheme.typography.bodySmall
             )
+        }
+    }
+}
+
+@Composable
+private fun DetoxCard(
+    detox: DetoxInfo,
+    lockedCount: Int,
+    onStart: (Int) -> Unit,
+    onStop: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp)
+            .background(Color(0xFF1C1B1F), RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Detox mode", color = Color.White, style = MaterialTheme.typography.titleMedium)
+        if (detox.active) {
+            Text(
+                "Day ${detox.day} of ${detox.days}",
+                color = Color(0xFF81C784),
+                style = MaterialTheme.typography.titleLarge
+            )
+            Text(
+                "$lockedCount social media and video apps are locked. Days left, counting today: ${detox.left}.",
+                color = Color.Gray,
+                style = MaterialTheme.typography.bodySmall
+            )
+            TextButton(onClick = onStop) { Text("Stop detox") }
+        } else {
+            Text(
+                "Locks all social media and video apps completely. Telegram and WhatsApp stay open. " +
+                    "To change which apps stay open, tap an app and use Allow during detox.",
+                color = Color.Gray,
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onStart(7) }) { Text("7 days") }
+                Button(onClick = { onStart(14) }) { Text("14 days") }
+                Button(onClick = { onStart(30) }) { Text("30 days") }
+            }
         }
     }
 }

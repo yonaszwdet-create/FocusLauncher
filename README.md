@@ -36,3 +36,13 @@ the automatic adjusting off for that app.
 
 **Bedtime lock** blocks every app that has a limit from 23:00 to 05:00.
 It uses fixed rules on the phone. No data is sent anywhere.
+
+## Detox mode
+
+Tap **7 days**, **14 days** or **30 days** on the Detox card. For that many calendar days (today counts as day 1)
+every social media and video app is locked completely: a "Detox day X of N" screen covers it and sends you home.
+
+- Apps are found by their Play Store category (social, video) and a list of well-known apps, so apps you install later are covered too.
+- Telegram and WhatsApp stay open by default. Tap any app and use **Allow during detox** to change this for that app.
+- Stopping early asks for confirmation.
+- Detox is checked first, so it applies even to apps that have no limit.

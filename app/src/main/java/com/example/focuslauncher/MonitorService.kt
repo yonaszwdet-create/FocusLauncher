@@ -75,6 +75,22 @@ class MonitorService : Service() {
         }
         if (pkg == null || pkg == packageName) return
 
+        val label = labelOf(pkg)
+
+        // Detox mode: social media and video apps are fully locked, except the allowed ones.
+        if (store.detoxActive() && DetoxApps.isTarget(this, pkg) && !store.isDetoxExempt(pkg)) {
+            val day = store.detoxDay()
+            if (overlay == null && Settings.canDrawOverlays(this)) {
+                showOverlay(
+                    pkg,
+                    "Detox day $day of ${store.detoxDays()}",
+                    "$label is locked during your detox.\nDays left, counting today: ${store.detoxDaysLeft()}.\nStay strong."
+                )
+            }
+            goHome()
+            return
+        }
+
         val limitMin = store.getLimit(pkg)
         if (limitMin <= 0) return
 
@@ -85,9 +101,23 @@ class MonitorService : Service() {
 
         // Limit reached: cover the app and send the user home.
         if (overlay == null && Settings.canDrawOverlays(this)) {
-            showOverlay(pkg, limitMin, bedtime)
+            if (bedtime) {
+                showOverlay(pkg, "Bedtime", "$label is locked from 23:00 to 05:00.\nTime to sleep.")
+            } else {
+                showOverlay(
+                    pkg,
+                    "Time's up",
+                    "You used $label for $limitMin min today.\nIt opens again tomorrow."
+                )
+            }
         }
         goHome()
+    }
+
+    private fun labelOf(pkg: String): String = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Exception) {
+        pkg
     }
 
     /** Once a day, re-reads the last 7 days of use and updates the automatic limits. */
@@ -116,13 +146,7 @@ class MonitorService : Service() {
         return hour >= 23 || hour < 5
     }
 
-    private fun showOverlay(pkg: String, limitMin: Int, bedtime: Boolean) {
-        val label = try {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-        } catch (_: Exception) {
-            pkg
-        }
-
+    private fun showOverlay(pkg: String, title: String, message: String) {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -130,18 +154,14 @@ class MonitorService : Service() {
             setPadding(64, 64, 64, 64)
         }
         root.addView(TextView(this).apply {
-            text = if (bedtime) "Bedtime" else "Time's up"
+            text = title
             textSize = 32f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
-            text = if (bedtime) {
-                "$label is locked from 23:00 to 05:00.\nTime to sleep."
-            } else {
-                "You used $label for $limitMin min today.\nIt opens again tomorrow."
-            }
+            text = message
             textSize = 16f
             setTextColor(Color.parseColor("#BBBBBB"))
             gravity = Gravity.CENTER
