@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Hourglass frame -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,28 L71,28 L71,33 L37,33 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,75 L71,75 L71,80 L37,80 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M41,33 L67,33 L67,40 L58,54 L67,68 L67,75 L41,75 L41,68 L50,54 L41,40 Z" />
+    <!-- Sand at the bottom -->
+    <path
+        android:fillColor="#FFB74D"
+        android:pathData="M46,73 L62,73 L62,69 L54,60 L46,69 Z" />
+</vector>

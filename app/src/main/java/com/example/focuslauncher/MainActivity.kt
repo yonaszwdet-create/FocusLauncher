@@ -80,16 +80,33 @@ private data class AppState(
     val overLimit: Boolean get() = limitMin > 0 && usedMs >= limitMin * 60_000L
 }
 
-private data class DetoxInfo(val active: Boolean, val day: Int, val days: Int, val left: Int) {
+private data class DetoxInfo(
+    val active: Boolean,
+    val day: Int,
+    val days: Int,
+    val left: Int,
+    val attemptsToday: Int,
+    val attemptsTotal: Int,
+    val baselineMin: Int,
+    val savedMin: Int
+) {
     companion object {
-        fun from(store: LimitStore) =
-            if (store.detoxActive()) {
-                DetoxInfo(true, store.detoxDay(), store.detoxDays(), store.detoxDaysLeft())
-            } else {
-                DetoxInfo(false, 0, 0, 0)
-            }
+        fun from(store: LimitStore): DetoxInfo {
+            if (!store.detoxActive()) return DetoxInfo(false, 0, 0, 0, 0, 0, 0, 0)
+            val elapsedDays =
+                (System.currentTimeMillis() - store.detoxStart()) / (24.0 * 60 * 60 * 1000)
+            val saved = (store.detoxBaselineMin * elapsedDays).toInt()
+            return DetoxInfo(
+                true, store.detoxDay(), store.detoxDays(), store.detoxDaysLeft(),
+                store.detoxAttemptsToday(), store.detoxAttemptsTotal(),
+                store.detoxBaselineMin, saved
+            )
+        }
     }
 }
+
+private fun fmtMin(min: Int): String =
+    if (min < 60) "$min min" else "${min / 60} h ${min % 60} min"
 
 private data class Setup(val usage: Boolean, val overlay: Boolean, val notifications: Boolean) {
     val complete: Boolean get() = usage && overlay
@@ -139,6 +156,8 @@ private fun MainScreen() {
     var bedtimeOn by remember { mutableStateOf(store.bedtimeOn) }
     var detox by remember { mutableStateOf(DetoxInfo.from(store)) }
     var confirmStop by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf<HabitAnalyzer.DetoxReport?>(null) }
+    var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -191,10 +210,28 @@ private fun MainScreen() {
                 DetoxCard(
                     detox = detox,
                     lockedCount = apps.count { it.locked },
+                    report = report,
+                    checking = checking,
+                    onCheck = {
+                        scope.launch {
+                            checking = true
+                            report = withContext(Dispatchers.Default) {
+                                HabitAnalyzer.detoxReport(context, store)
+                            }
+                            checking = false
+                        }
+                    },
                     onStart = { days ->
-                        store.startDetox(days)
-                        detox = DetoxInfo.from(store)
-                        reloadKey++
+                        scope.launch {
+                            // Remember the usage before detox, to show the time saved later.
+                            val before = report ?: withContext(Dispatchers.Default) {
+                                HabitAnalyzer.detoxReport(context, store)
+                            }
+                            store.startDetox(days)
+                            store.detoxBaselineMin = before.totalMin
+                            detox = DetoxInfo.from(store)
+                            reloadKey++
+                        }
                     },
                     onStop = { confirmStop = true }
                 )
@@ -377,6 +414,9 @@ private fun AppItem(state: AppState, onClick: () -> Unit) {
 private fun DetoxCard(
     detox: DetoxInfo,
     lockedCount: Int,
+    report: HabitAnalyzer.DetoxReport?,
+    checking: Boolean,
+    onCheck: () -> Unit,
     onStart: (Int) -> Unit,
     onStop: () -> Unit
 ) {
@@ -400,6 +440,19 @@ private fun DetoxCard(
                 color = Color.Gray,
                 style = MaterialTheme.typography.bodySmall
             )
+            Text(
+                "Tried to open a locked app: ${detox.attemptsToday} times today, ${detox.attemptsTotal} in total.",
+                color = Color.White,
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (detox.baselineMin > 0) {
+                Text(
+                    "Time saved so far: about ${fmtMin(detox.savedMin)}. " +
+                        "Before detox you used these apps about ${fmtMin(detox.baselineMin)} a day.",
+                    color = Color(0xFF81C784),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
             TextButton(onClick = onStop) { Text("Stop detox") }
         } else {
             Text(
@@ -408,10 +461,52 @@ private fun DetoxCard(
                 color = Color.Gray,
                 style = MaterialTheme.typography.bodySmall
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onStart(7) }) { Text("7 days") }
-                Button(onClick = { onStart(14) }) { Text("14 days") }
-                Button(onClick = { onStart(30) }) { Text("30 days") }
+            Button(onClick = onCheck, enabled = !checking) {
+                Text(if (checking) "Checking..." else "Check my habits")
+            }
+            if (report != null) {
+                if (report.totalMin == 0) {
+                    Text(
+                        "No social media or video use found in the last 7 days. " +
+                            "If usage access was just turned on, check again tomorrow.",
+                        color = Color.Gray,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    Text(
+                        "Last 7 days: ${fmtMin(report.totalMin)} a day, ${report.totalOpens} opens a day, " +
+                            "${fmtMin(report.nightMin)} a day at night.",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        if (report.habits.isEmpty()) "No strong bad habit found."
+                        else "Bad habits found: " + report.habits.joinToString(", ") + ".",
+                        color = if (report.habits.isEmpty()) Color(0xFF81C784) else Color(0xFFFFB74D),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    for (item in report.apps.take(5)) {
+                        Text(
+                            "${item.label}: ${fmtMin(item.avgMin)} a day, ${item.opensPerDay} opens",
+                            color = Color.Gray,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                Button(onClick = { onStart(report.recommendedDays) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Start ${report.recommendedDays}-day detox (recommended)")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { onStart(7) }) { Text("7 days") }
+                    TextButton(onClick = { onStart(14) }) { Text("14 days") }
+                    TextButton(onClick = { onStart(30) }) { Text("30 days") }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onStart(7) }) { Text("7 days") }
+                    Button(onClick = { onStart(14) }) { Text("14 days") }
+                    Button(onClick = { onStart(30) }) { Text("30 days") }
+                }
             }
         }
     }

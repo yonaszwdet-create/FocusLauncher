@@ -76,8 +76,29 @@ class LimitStore(context: Context) {
             .putLong("detoxStart", start)
             .putLong("detoxEnd", cal.timeInMillis)
             .putInt("detoxDays", days)
+            .putInt("attTotal", 0)
             .apply()
     }
+
+    fun detoxStart(): Long = meta.getLong("detoxStart", 0L)
+
+    /** Minutes a day spent on the locked apps before the detox started. */
+    var detoxBaselineMin: Int
+        get() = meta.getInt("detoxBaseline", 0)
+        set(value) = meta.edit().putInt("detoxBaseline", value).apply()
+
+    /** Counts a try to open a locked app. */
+    fun addDetoxAttempt() {
+        val key = "att_" + UsageHelper.startOfToday()
+        meta.edit()
+            .putInt(key, meta.getInt(key, 0) + 1)
+            .putInt("attTotal", meta.getInt("attTotal", 0) + 1)
+            .apply()
+    }
+
+    fun detoxAttemptsToday(): Int = meta.getInt("att_" + UsageHelper.startOfToday(), 0)
+
+    fun detoxAttemptsTotal(): Int = meta.getInt("attTotal", 0)
 
     fun stopDetox() {
         meta.edit().putLong("detoxEnd", 0L).apply()

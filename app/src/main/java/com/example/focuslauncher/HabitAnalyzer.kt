@@ -37,7 +37,12 @@ object HabitAnalyzer {
     private const val NIGHT_MIN = 10
 
     @Suppress("DEPRECATION")
-    fun analyze(context: Context, onlyPkg: String? = null): List<Insight> {
+    fun analyze(
+        context: Context,
+        onlyPkg: String? = null,
+        filter: ((String) -> Boolean)? = null,
+        includeAll: Boolean = false
+    ): List<Insight> {
         if (!UsageHelper.hasUsageAccess(context)) return emptyList()
 
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
@@ -99,6 +104,7 @@ object HabitAnalyzer {
         val result = ArrayList<Insight>()
         for ((pkg, totalMs) in total) {
             if (onlyPkg != null && pkg != onlyPkg) continue
+            if (filter != null && !filter(pkg)) continue
             if (pkg == context.packageName || pkg == homePkg) continue
             if (pm.getLaunchIntentForPackage(pkg) == null) continue
             val info = try {
@@ -108,7 +114,7 @@ object HabitAnalyzer {
             }
             val isSystem = info.flags and ApplicationInfo.FLAG_SYSTEM != 0 &&
                 info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP == 0
-            if (isSystem && onlyPkg == null) continue
+            if (isSystem && onlyPkg == null && filter == null) continue
 
             val avgMin = (totalMs / days / 60_000L).toInt()
             val opensPerDay = (opens[pkg] ?: 0) / days
@@ -131,7 +137,7 @@ object HabitAnalyzer {
             val label = pm.getApplicationLabel(info).toString()
             if (reasons.isEmpty()) {
                 // For a single app, still report the numbers, with no suggested limit.
-                if (onlyPkg != null) {
+                if (onlyPkg != null || includeAll) {
                     result.add(Insight(pkg, label, avgMin, opensPerDay, nightMin, reasons, 0))
                 }
                 continue
@@ -151,5 +157,45 @@ object HabitAnalyzer {
             result.add(Insight(onlyPkg, label, 0, 0, 0, emptyList(), 0))
         }
         return result.sortedByDescending { it.avgMin }
+    }
+
+    data class DetoxReport(
+        val apps: List<Insight>,
+        val totalMin: Int,
+        val totalOpens: Int,
+        val nightMin: Int,
+        val habits: List<String>,
+        val recommendedDays: Int
+    )
+
+    /**
+     * Looks at every social media and video app that detox would lock, over the last 7 days,
+     * and recommends 7, 14 or 30 days from how heavy the use is.
+     */
+    fun detoxReport(context: Context, store: LimitStore): DetoxReport {
+        val apps = analyze(
+            context,
+            filter = { DetoxApps.isTarget(context, it) && !store.isDetoxExempt(it) },
+            includeAll = true
+        ).filter { it.avgMin > 0 }
+
+        val totalMin = apps.sumOf { it.avgMin }
+        val totalOpens = apps.sumOf { it.opensPerDay }
+        val nightMin = apps.sumOf { it.nightMin }
+
+        val habits = ArrayList<String>()
+        if (totalMin >= 120) habits.add("heavy use")
+        if (totalOpens >= 100) habits.add("opens apps very often")
+        if (nightMin >= 20) habits.add("use at night")
+
+        var level = when {
+            totalMin >= 180 -> 2
+            totalMin >= 60 -> 1
+            else -> 0
+        }
+        if (totalOpens >= 100) level++
+        if (nightMin >= 20) level++
+        val days = listOf(7, 14, 30)[level.coerceIn(0, 2)]
+        return DetoxReport(apps, totalMin, totalOpens, nightMin, habits, days)
     }
 }

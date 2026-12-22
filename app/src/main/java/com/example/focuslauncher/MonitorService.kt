@@ -35,6 +35,7 @@ class MonitorService : Service() {
 
     @Volatile
     private var analyzing = false
+    private var lastAttemptMs = 0L
 
     private val tick = object : Runnable {
         override fun run() {
@@ -80,6 +81,11 @@ class MonitorService : Service() {
         // Detox mode: social media and video apps are fully locked, except the allowed ones.
         if (store.detoxActive() && DetoxApps.isTarget(this, pkg) && !store.isDetoxExempt(pkg)) {
             val day = store.detoxDay()
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastAttemptMs > 15_000) {
+                store.addDetoxAttempt()
+                lastAttemptMs = nowMs
+            }
             if (overlay == null && Settings.canDrawOverlays(this)) {
                 showOverlay(
                     pkg,

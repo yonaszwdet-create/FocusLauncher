@@ -46,3 +46,14 @@ every social media and video app is locked completely: a "Detox day X of N" scre
 - Telegram and WhatsApp stay open by default. Tap any app and use **Allow during detox** to change this for that app.
 - Stopping early asks for confirmation.
 - Detox is checked first, so it applies even to apps that have no limit.
+
+### Detox habit check
+
+On the Detox card, tap **Check my habits**. It reads the last 7 days of use of every social media and video app that
+detox would lock (not Telegram or WhatsApp) and shows the minutes a day, opens a day, minutes at night, and the
+bad habits it found (heavy use, opening apps very often, use at night). From that it recommends 7, 14 or 30 days.
+
+While detox runs, the card shows how many times you tried to open a locked app (today and in total), and an
+estimate of the time saved, based on your average use before the detox started.
+
+The app has its own icon now (a white hourglass on green).
