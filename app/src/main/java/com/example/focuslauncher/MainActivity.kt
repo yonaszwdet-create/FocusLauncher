@@ -1,6 +1,7 @@
 package com.example.focuslauncher
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -122,6 +123,15 @@ private fun loadApps(context: Context): List<AppEntry> {
         .sortedBy { it.label.lowercase() }
 }
 
+private fun isVideoBlockerOn(context: Context): Boolean {
+    val enabled = Settings.Secure.getString(
+        context.contentResolver,
+        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    ) ?: return false
+    val me = ComponentName(context, VideoBlockerService::class.java)
+    return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
+}
+
 private fun notificationsAllowed(context: Context): Boolean =
     Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -158,6 +168,12 @@ private fun MainScreen() {
     var confirmStop by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<HabitAnalyzer.DetoxReport?>(null) }
     var checking by remember { mutableStateOf(false) }
+    var videoOn by remember { mutableStateOf(store.videoBlockOn) }
+    var fbOn by remember { mutableStateOf(store.videoAppOn("fb")) }
+    var igOn by remember { mutableStateOf(store.videoAppOn("ig")) }
+    var ytOn by remember { mutableStateOf(store.videoAppOn("yt")) }
+    var accessibilityOn by remember { mutableStateOf(true) }
+    var videoBlocks by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -169,6 +185,10 @@ private fun MainScreen() {
                 apps = loadedApps
                 setup = loadedSetup
                 detox = DetoxInfo.from(store)
+                accessibilityOn = isVideoBlockerOn(context)
+                videoBlocks = store.videoBlocksToday()
+                accessibilityOn = isVideoBlockerOn(context)
+                videoBlocks = store.videoBlocksToday()
                 // Start the monitor as soon as the two required permissions are on.
                 if (loadedSetup.complete) {
                     try {
@@ -234,6 +254,28 @@ private fun MainScreen() {
                         }
                     },
                     onStop = { confirmStop = true }
+                )
+            }
+            item {
+                VideoCard(
+                    videoOn = videoOn,
+                    fbOn = fbOn,
+                    igOn = igOn,
+                    ytOn = ytOn,
+                    accessibilityOn = accessibilityOn,
+                    blocksToday = videoBlocks,
+                    onVideo = {
+                        videoOn = it
+                        store.videoBlockOn = it
+                    },
+                    onApp = { key, on ->
+                        store.setVideoApp(key, on)
+                        when (key) {
+                            "fb" -> fbOn = on
+                            "ig" -> igOn = on
+                            else -> ytOn = on
+                        }
+                    }
                 )
             }
             item {
@@ -509,6 +551,77 @@ private fun DetoxCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun VideoCard(
+    videoOn: Boolean,
+    fbOn: Boolean,
+    igOn: Boolean,
+    ytOn: Boolean,
+    accessibilityOn: Boolean,
+    blocksToday: Int,
+    onVideo: (Boolean) -> Unit,
+    onApp: (String, Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp)
+            .background(Color(0xFF1C1B1F), RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Block videos only", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Text and photos keep working. Only the video screens are blocked.",
+                    color = Color.Gray,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(checked = videoOn, onCheckedChange = onVideo)
+        }
+        if (videoOn) {
+            VideoRow("Facebook: video player and Reels", fbOn) { onApp("fb", it) }
+            VideoRow("Instagram: Reels", igOn) { onApp("ig", it) }
+            VideoRow("YouTube: Shorts (long videos stay open)", ytOn) { onApp("yt", it) }
+            if (!accessibilityOn) {
+                Text(
+                    "One more step: turn on Focus Limits under Accessibility, in Installed apps.",
+                    color = Color(0xFFFFB74D),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Button(
+                    onClick = {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Open Accessibility settings") }
+            } else {
+                Text(
+                    "Active. Videos blocked today: $blocksToday",
+                    color = Color(0xFF81C784),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            color = Color.White,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

@@ -133,6 +133,26 @@ class LimitStore(context: Context) {
         meta.edit().putStringSet("exempt", set).apply()
     }
 
+    // ---- Video-only blocker ----
+
+    var videoBlockOn: Boolean
+        get() = meta.getBoolean("videoBlock", false)
+        set(value) = meta.edit().putBoolean("videoBlock", value).apply()
+
+    /** key is "fb" (Facebook), "ig" (Instagram) or "yt" (YouTube Shorts). All on by default. */
+    fun videoAppOn(key: String): Boolean = meta.getBoolean("video_$key", true)
+
+    fun setVideoApp(key: String, on: Boolean) {
+        meta.edit().putBoolean("video_$key", on).apply()
+    }
+
+    fun addVideoBlock() {
+        val k = "vb_" + UsageHelper.startOfToday()
+        meta.edit().putInt(k, meta.getInt(k, 0) + 1).apply()
+    }
+
+    fun videoBlocksToday(): Int = meta.getInt("vb_" + UsageHelper.startOfToday(), 0)
+
     /** When on, apps that have a limit are locked from 23:00 to 05:00. */
     var bedtimeOn: Boolean
         get() = meta.getBoolean("bedtime", false)

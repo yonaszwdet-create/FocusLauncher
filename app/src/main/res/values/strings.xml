@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Focus Limits</string>
+    <string name="video_blocker_description">Only looks at YouTube, Facebook and Instagram to see whether a video screen (Shorts, Reels, video player) is open, and then goes back. It does not read or store anything else.</string>
 </resources>

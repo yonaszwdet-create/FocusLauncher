@@ -57,3 +57,25 @@ While detox runs, the card shows how many times you tried to open a locked app (
 estimate of the time saved, based on your average use before the detox started.
 
 The app has its own icon now (a white hourglass on green).
+
+## Block videos only
+
+Turn on **Block videos only** to keep text and photos working while the video screens are blocked:
+
+- YouTube: Shorts are blocked, normal (long) videos still play.
+- Facebook: the video player and Reels are blocked, text and photo posts still open.
+- Instagram: Reels are blocked.
+
+When a video screen opens, the app goes back (and to the home screen if the video keeps coming back).
+This needs the Accessibility service: Settings > Accessibility > Installed apps > Focus Limits.
+It only receives events from YouTube, Facebook and Instagram, and stores nothing.
+
+It works by looking for the screen elements a video screen has. Apps change those names when they update,
+so it can stop catching some videos after an app update and then needs adjusting (`VideoBlockerService.kt`).
+Android may also block the install of apps that use Accessibility: see "Play Protect" below.
+
+## Play Protect
+
+If the install is blocked: Play Store > profile picture > Play Protect > gear icon > turn off
+"Scan apps with Play Protect", install, turn it back on. On Samsung also turn off Auto Blocker while installing.
+After installing, if Accessibility is greyed out: Settings > Apps > Focus Limits > three dots > Allow restricted settings.
