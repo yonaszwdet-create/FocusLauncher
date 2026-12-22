@@ -2,6 +2,8 @@ package com.example.focuslauncher
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -174,6 +176,10 @@ private fun MainScreen() {
     var ytOn by remember { mutableStateOf(store.videoAppOn("yt")) }
     var accessibilityOn by remember { mutableStateOf(true) }
     var videoBlocks by remember { mutableIntStateOf(0) }
+    var allowMin by remember { mutableIntStateOf(store.videoAllowMin) }
+    var usedMin by remember { mutableIntStateOf(0) }
+    var fbDebug by remember { mutableStateOf(store.fbDebug) }
+    var logCount by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -187,8 +193,8 @@ private fun MainScreen() {
                 detox = DetoxInfo.from(store)
                 accessibilityOn = isVideoBlockerOn(context)
                 videoBlocks = store.videoBlocksToday()
-                accessibilityOn = isVideoBlockerOn(context)
-                videoBlocks = store.videoBlocksToday()
+                usedMin = (store.videoUsedMs() / 60_000L).toInt()
+                logCount = store.fbLogCount()
                 // Start the monitor as soon as the two required permissions are on.
                 if (loadedSetup.complete) {
                     try {
@@ -264,6 +270,23 @@ private fun MainScreen() {
                     ytOn = ytOn,
                     accessibilityOn = accessibilityOn,
                     blocksToday = videoBlocks,
+                    allowMin = allowMin,
+                    usedMin = usedMin,
+                    fbDebug = fbDebug,
+                    logCount = logCount,
+                    onAllow = {
+                        allowMin = it
+                        store.videoAllowMin = it
+                    },
+                    onDebug = {
+                        fbDebug = it
+                        store.fbDebug = it
+                        if (it) store.clearFbLog()
+                    },
+                    onCopyLog = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Facebook test log", store.fbLog()))
+                    },
                     onVideo = {
                         videoOn = it
                         store.videoBlockOn = it
@@ -562,6 +585,13 @@ private fun VideoCard(
     ytOn: Boolean,
     accessibilityOn: Boolean,
     blocksToday: Int,
+    allowMin: Int,
+    usedMin: Int,
+    fbDebug: Boolean,
+    logCount: Int,
+    onAllow: (Int) -> Unit,
+    onDebug: (Boolean) -> Unit,
+    onCopyLog: () -> Unit,
     onVideo: (Boolean) -> Unit,
     onApp: (String, Boolean) -> Unit
 ) {
@@ -589,6 +619,27 @@ private fun VideoCard(
             VideoRow("Facebook: video player and Reels", fbOn) { onApp("fb", it) }
             VideoRow("Instagram: Reels", igOn) { onApp("ig", it) }
             VideoRow("YouTube: Shorts (long videos stay open)", ytOn) { onApp("yt", it) }
+
+            Text(
+                "Video time allowed per day",
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for ((minutes, label) in listOf(0 to "None", 10 to "10 min", 30 to "30 min", 60 to "1 hour")) {
+                    if (allowMin == minutes) {
+                        Button(onClick = { onAllow(minutes) }) { Text(label) }
+                    } else {
+                        TextButton(onClick = { onAllow(minutes) }) { Text(label) }
+                    }
+                }
+            }
+            Text(
+                if (allowMin == 0) "No video is allowed. Every video screen is blocked."
+                else "Used today: $usedMin of $allowMin min. After that, videos are blocked until tomorrow.",
+                color = Color.Gray,
+                style = MaterialTheme.typography.bodySmall
+            )
             if (!accessibilityOn) {
                 Text(
                     "One more step: turn on Focus Limits under Accessibility, in Installed apps.",
@@ -607,6 +658,25 @@ private fun VideoCard(
                     color = Color(0xFF81C784),
                     style = MaterialTheme.typography.bodySmall
                 )
+            }
+
+            VideoRow("Facebook test log (if videos are not blocked)", fbDebug, onDebug)
+            if (fbDebug) {
+                Text(
+                    "Open Facebook, open a video, wait 3 seconds, come back here and tap Copy log. " +
+                        "Send the text to me. It lists what is on the screen and can include a few words " +
+                        "of posts or names, so read it first.",
+                    color = Color.Gray,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onCopyLog, enabled = logCount > 0) { Text("Copy log") }
+                    Text(
+                        "$logCount screens saved",
+                        color = Color.Gray,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         }
     }
