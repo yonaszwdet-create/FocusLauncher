@@ -2,6 +2,8 @@ package com.example.focuslauncher
 
 import android.Manifest
 import android.content.ComponentName
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -55,6 +57,10 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -91,11 +97,12 @@ private data class DetoxInfo(
     val attemptsToday: Int,
     val attemptsTotal: Int,
     val baselineMin: Int,
-    val savedMin: Int
+    val savedMin: Int,
+    val startsOn: Long = 0L
 ) {
     companion object {
         fun from(store: LimitStore): DetoxInfo {
-            if (!store.detoxActive()) return DetoxInfo(false, 0, 0, 0, 0, 0, 0, 0)
+            if (!store.detoxActive()) return DetoxInfo(false, 0, 0, 0, 0, 0, 0, 0, store.detoxScheduledStart())
             val elapsedDays =
                 (System.currentTimeMillis() - store.detoxStart()) / (24.0 * 60 * 60 * 1000)
             val saved = (store.detoxBaselineMin * elapsedDays).toInt()
@@ -106,6 +113,44 @@ private data class DetoxInfo(
             )
         }
     }
+}
+
+private fun fmtTime(min: Int): String = "%02d:%02d".format(min / 60, min % 60)
+
+private fun fmtDate(ms: Long): String =
+    SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(ms))
+
+private fun addDays(ms: Long, days: Int): Long =
+    Calendar.getInstance().apply {
+        timeInMillis = ms
+        add(Calendar.DAY_OF_YEAR, days)
+    }.timeInMillis
+
+private fun pickTime(context: Context, initialMin: Int, onPicked: (Int) -> Unit) {
+    TimePickerDialog(
+        context,
+        { _, h, m -> onPicked(h * 60 + m) },
+        initialMin / 60,
+        initialMin % 60,
+        true
+    ).show()
+}
+
+private fun pickDate(context: Context, initialMs: Long, onPicked: (Long) -> Unit) {
+    val c = Calendar.getInstance().apply { timeInMillis = initialMs }
+    DatePickerDialog(
+        context,
+        { _, y, mo, d ->
+            val cal = Calendar.getInstance().apply {
+                clear()
+                set(y, mo, d)
+            }
+            onPicked(cal.timeInMillis)
+        },
+        c.get(Calendar.YEAR),
+        c.get(Calendar.MONTH),
+        c.get(Calendar.DAY_OF_MONTH)
+    ).show()
 }
 
 private fun fmtMin(min: Int): String =
@@ -143,7 +188,7 @@ private fun load(context: Context, store: LimitStore): Pair<List<AppState>, Setu
     val hasUsage = UsageHelper.hasUsageAccess(context)
     val totals = if (hasUsage) UsageHelper.snapshot(context).totals else emptyMap()
     val limits = store.all()
-    val detoxOn = store.detoxActive()
+    val detoxOn = store.detoxBlockingNow()
     val apps = loadApps(context).map {
         val locked = detoxOn && DetoxApps.isTarget(context, it.pkg) && !store.isDetoxExempt(it.pkg)
         AppState(it, limits[it.pkg] ?: 0, totals[it.pkg] ?: 0L, store.isSmart(it.pkg), locked)
@@ -180,6 +225,8 @@ private fun MainScreen() {
     var usedMin by remember { mutableIntStateOf(0) }
     var fbDebug by remember { mutableStateOf(store.fbDebug) }
     var logCount by remember { mutableIntStateOf(0) }
+    var videoSchedule by remember { mutableStateOf(store.schedule("video")) }
+    var detoxSchedule by remember { mutableStateOf(store.schedule("detox")) }
     val scope = rememberCoroutineScope()
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -259,6 +306,27 @@ private fun MainScreen() {
                             reloadKey++
                         }
                     },
+                    schedule = detoxSchedule,
+                    onSchedule = {
+                        detoxSchedule = it
+                        store.saveSchedule("detox", it)
+                    },
+                    onStartRange = { startDay, endDay ->
+                        scope.launch {
+                            val before = report ?: withContext(Dispatchers.Default) {
+                                HabitAnalyzer.detoxReport(context, store)
+                            }
+                            store.startDetoxRange(startDay, endDay)
+                            store.detoxBaselineMin = before.totalMin
+                            detox = DetoxInfo.from(store)
+                            reloadKey++
+                        }
+                    },
+                    onCancelScheduled = {
+                        store.stopDetox()
+                        detox = DetoxInfo.from(store)
+                        reloadKey++
+                    },
                     onStop = { confirmStop = true }
                 )
             }
@@ -274,6 +342,11 @@ private fun MainScreen() {
                     usedMin = usedMin,
                     fbDebug = fbDebug,
                     logCount = logCount,
+                    schedule = videoSchedule,
+                    onSchedule = {
+                        videoSchedule = it
+                        store.saveSchedule("video", it)
+                    },
                     onAllow = {
                         allowMin = it
                         store.videoAllowMin = it
@@ -482,9 +555,16 @@ private fun DetoxCard(
     report: HabitAnalyzer.DetoxReport?,
     checking: Boolean,
     onCheck: () -> Unit,
+    schedule: LimitStore.Schedule,
+    onSchedule: (LimitStore.Schedule) -> Unit,
+    onStartRange: (Long, Long) -> Unit,
+    onCancelScheduled: () -> Unit,
     onStart: (Int) -> Unit,
     onStop: () -> Unit
 ) {
+    val context = LocalContext.current
+    var from by remember { mutableStateOf(UsageHelper.startOfToday()) }
+    var to by remember { mutableStateOf(addDays(UsageHelper.startOfToday(), 6)) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -515,6 +595,13 @@ private fun DetoxCard(
                     "Time saved so far: about ${fmtMin(detox.savedMin)}. " +
                         "Before detox you used these apps about ${fmtMin(detox.baselineMin)} a day.",
                     color = Color(0xFF81C784),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            if (schedule.hoursOn && schedule.fromMin != schedule.toMin) {
+                Text(
+                    "Locked daily from ${fmtTime(schedule.fromMin)} to ${fmtTime(schedule.toMin)}.",
+                    color = Color.Gray,
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -573,6 +660,37 @@ private fun DetoxCard(
                     Button(onClick = { onStart(30) }) { Text("30 days") }
                 }
             }
+
+            if (detox.startsOn > 0L) {
+                Text(
+                    "Detox starts on ${fmtDate(detox.startsOn)}.",
+                    color = Color(0xFFFFB74D),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                TextButton(onClick = onCancelScheduled) { Text("Cancel scheduled detox") }
+            }
+            Text("Or choose the dates", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    pickDate(context, from) {
+                        from = it
+                        if (to < it) to = it
+                    }
+                }) { Text(fmtDate(from)) }
+                Text("to", color = Color.Gray)
+                TextButton(onClick = { pickDate(context, to) { to = maxOf(it, from) } }) {
+                    Text(fmtDate(to))
+                }
+            }
+            Button(onClick = { onStartRange(from, to) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Start detox on these dates")
+            }
+            Text(
+                "Lock only at certain hours of the day",
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            ScheduleEditor(schedule, showDates = false, onChange = onSchedule)
         }
     }
 }
@@ -592,6 +710,8 @@ private fun VideoCard(
     onAllow: (Int) -> Unit,
     onDebug: (Boolean) -> Unit,
     onCopyLog: () -> Unit,
+    schedule: LimitStore.Schedule,
+    onSchedule: (LimitStore.Schedule) -> Unit,
     onVideo: (Boolean) -> Unit,
     onApp: (String, Boolean) -> Unit
 ) {
@@ -640,6 +760,9 @@ private fun VideoCard(
                 color = Color.Gray,
                 style = MaterialTheme.typography.bodySmall
             )
+
+            Text("When to block", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            ScheduleEditor(schedule, showDates = true, onChange = onSchedule)
             if (!accessibilityOn) {
                 Text(
                     "One more step: turn on Focus Limits under Accessibility, in Installed apps.",
@@ -677,6 +800,51 @@ private fun VideoCard(
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleEditor(
+    schedule: LimitStore.Schedule,
+    showDates: Boolean,
+    onChange: (LimitStore.Schedule) -> Unit
+) {
+    val context = LocalContext.current
+    VideoRow("Only during certain hours", schedule.hoursOn) { onChange(schedule.copy(hoursOn = it)) }
+    if (schedule.hoursOn) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("From", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = {
+                pickTime(context, schedule.fromMin) { onChange(schedule.copy(fromMin = it)) }
+            }) { Text(fmtTime(schedule.fromMin)) }
+            Text("to", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = {
+                pickTime(context, schedule.toMin) { onChange(schedule.copy(toMin = it)) }
+            }) { Text(fmtTime(schedule.toMin)) }
+        }
+        Text(
+            "Hours can pass midnight, for example 22:00 to 06:00.",
+            color = Color.Gray,
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+    if (showDates) {
+        VideoRow("Only on certain dates", schedule.datesOn) { onChange(schedule.copy(datesOn = it)) }
+        if (schedule.datesOn) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    pickDate(context, schedule.startDay) {
+                        onChange(schedule.copy(startDay = it, endDay = maxOf(schedule.endDay, it)))
+                    }
+                }) { Text(fmtDate(schedule.startDay)) }
+                Text("to", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = {
+                    pickDate(context, schedule.endDay) {
+                        onChange(schedule.copy(endDay = maxOf(it, schedule.startDay)))
+                    }
+                }) { Text(fmtDate(schedule.endDay)) }
             }
         }
     }

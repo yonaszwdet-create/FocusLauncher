@@ -40,7 +40,7 @@ class VideoBlockerService : AccessibilityService() {
     /** While a video screen is open, adds one second to today's video time every second. */
     private val ticker = object : Runnable {
         override fun run() {
-            if (!store.videoBlockOn || !detectVideo(null)) {
+            if (!store.videoBlockOn || !store.scheduleActive("video") || !detectVideo(null)) {
                 ticking = false
                 return
             }
@@ -74,6 +74,7 @@ class VideoBlockerService : AccessibilityService() {
         }
 
         if (!store.videoBlockOn || now - lastCheck < 500) return
+        if (!store.scheduleActive("video")) return
         lastCheck = now
 
         // The name of a newly opened screen is a strong hint (for example a fullscreen video).

@@ -79,7 +79,7 @@ class MonitorService : Service() {
         val label = labelOf(pkg)
 
         // Detox mode: social media and video apps are fully locked, except the allowed ones.
-        if (store.detoxActive() && DetoxApps.isTarget(this, pkg) && !store.isDetoxExempt(pkg)) {
+        if (store.detoxBlockingNow() && DetoxApps.isTarget(this, pkg) && !store.isDetoxExempt(pkg)) {
             val day = store.detoxDay()
             val nowMs = System.currentTimeMillis()
             if (nowMs - lastAttemptMs > 15_000) {

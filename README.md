@@ -89,3 +89,10 @@ open a video, wait 3 seconds, return to the app and tap **Copy log**, then send 
 If the install is blocked: Play Store > profile picture > Play Protect > gear icon > turn off
 "Scan apps with Play Protect", install, turn it back on. On Samsung also turn off Auto Blocker while installing.
 After installing, if Accessibility is greyed out: Settings > Apps > Focus Limits > three dots > Allow restricted settings.
+
+## Hours and dates
+
+- **Block videos only:** under "When to block", turn on **Only during certain hours** (for example 08:00 to 17:00, or 22:00 to 06:00)
+  and/or **Only on certain dates** (from one date to another). Outside those times, videos are not blocked.
+- **Detox:** under "Or choose the dates", pick the first and last day and tap **Start detox on these dates**. A start date in the
+  future schedules the detox. **Lock only at certain hours of the day** limits the lock to, for example, working hours.

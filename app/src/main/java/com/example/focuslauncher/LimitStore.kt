@@ -58,23 +58,43 @@ class LimitStore(context: Context) {
 
     fun detoxEnd(): Long = meta.getLong("detoxEnd", 0L)
 
-    fun detoxActive(): Boolean = System.currentTimeMillis() < detoxEnd()
+    /** True from the first moment of the start day until the end of the last day. */
+    fun detoxActive(): Boolean {
+        val now = System.currentTimeMillis()
+        return now >= meta.getLong("detoxStart", 0L) && now < detoxEnd()
+    }
+
+    /** The start of a detox that was set up for a later date, or 0. */
+    fun detoxScheduledStart(): Long {
+        val start = meta.getLong("detoxStart", 0L)
+        return if (start > System.currentTimeMillis() && detoxEnd() > start) start else 0L
+    }
+
+    /** Detox is on, and today's hours (if set) include this moment. */
+    fun detoxBlockingNow(): Boolean = detoxActive() && scheduleActive("detox", checkDates = false)
 
     fun detoxDays(): Int = meta.getInt("detoxDays", 0)
 
     /** Starts today and lasts [days] full calendar days, ending at midnight. */
     fun startDetox(days: Int) {
-        val cal = java.util.Calendar.getInstance().apply {
-            set(java.util.Calendar.HOUR_OF_DAY, 0)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
-        }
-        val start = cal.timeInMillis
-        cal.add(java.util.Calendar.DAY_OF_YEAR, days)
+        val today = UsageHelper.startOfToday()
+        val last = java.util.Calendar.getInstance().apply {
+            timeInMillis = today
+            add(java.util.Calendar.DAY_OF_YEAR, days - 1)
+        }.timeInMillis
+        startDetoxRange(today, last)
+    }
+
+    /** Detox from the start of [startDay] to the end of [endDay] (both are start-of-day times). */
+    fun startDetoxRange(startDay: Long, endDay: Long) {
+        val end = java.util.Calendar.getInstance().apply {
+            timeInMillis = maxOf(startDay, endDay)
+            add(java.util.Calendar.DAY_OF_YEAR, 1)
+        }.timeInMillis
+        val days = Math.round((end - startDay) / (24.0 * 60 * 60 * 1000)).toInt().coerceAtLeast(1)
         meta.edit()
-            .putLong("detoxStart", start)
-            .putLong("detoxEnd", cal.timeInMillis)
+            .putLong("detoxStart", startDay)
+            .putLong("detoxEnd", end)
             .putInt("detoxDays", days)
             .putInt("attTotal", 0)
             .apply()
@@ -131,6 +151,65 @@ class LimitStore(context: Context) {
         val set = HashSet(exemptSet())
         if (on) set.add(pkg) else set.remove(pkg)
         meta.edit().putStringSet("exempt", set).apply()
+    }
+
+    // ---- Schedules: hours of the day and dates ----
+
+    data class Schedule(
+        val hoursOn: Boolean,
+        val fromMin: Int,
+        val toMin: Int,
+        val datesOn: Boolean,
+        val startDay: Long,
+        val endDay: Long
+    )
+
+    fun schedule(key: String): Schedule {
+        val today = UsageHelper.startOfToday()
+        return Schedule(
+            meta.getBoolean("sch_${key}_hoursOn", false),
+            meta.getInt("sch_${key}_from", 8 * 60),
+            meta.getInt("sch_${key}_to", 17 * 60),
+            meta.getBoolean("sch_${key}_datesOn", false),
+            meta.getLong("sch_${key}_start", today),
+            meta.getLong("sch_${key}_end", today + 6 * 24L * 60 * 60 * 1000)
+        )
+    }
+
+    fun saveSchedule(key: String, s: Schedule) {
+        meta.edit()
+            .putBoolean("sch_${key}_hoursOn", s.hoursOn)
+            .putInt("sch_${key}_from", s.fromMin)
+            .putInt("sch_${key}_to", s.toMin)
+            .putBoolean("sch_${key}_datesOn", s.datesOn)
+            .putLong("sch_${key}_start", s.startDay)
+            .putLong("sch_${key}_end", s.endDay)
+            .apply()
+    }
+
+    /**
+     * True if blocking should happen right now: today is inside the date range (when dates are
+     * on) and the time of day is inside the hours (when hours are on). Hours can run past
+     * midnight, for example 22:00 to 06:00.
+     */
+    fun scheduleActive(key: String, checkDates: Boolean = true): Boolean {
+        val s = schedule(key)
+        val halfDay = 12L * 60 * 60 * 1000
+        if (checkDates && s.datesOn) {
+            val today = UsageHelper.startOfToday()
+            if (today < s.startDay - halfDay || today > s.endDay + halfDay) return false
+        }
+        if (s.hoursOn && s.fromMin != s.toMin) {
+            val cal = java.util.Calendar.getInstance()
+            val m = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+            val inside = if (s.fromMin < s.toMin) {
+                m >= s.fromMin && m < s.toMin
+            } else {
+                m >= s.fromMin || m < s.toMin
+            }
+            if (!inside) return false
+        }
+        return true
     }
 
     // ---- Video-only blocker ----
