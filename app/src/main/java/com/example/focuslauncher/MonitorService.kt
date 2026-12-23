@@ -72,6 +72,8 @@ class MonitorService : Service() {
                 !usage -> "Usage access is off, so limits are not working. Turn it on again."
                 !Settings.canDrawOverlays(this) ->
                     "Display over other apps is off, so blocking is not working. Turn it on again."
+                store.dnsGuard && DnsGuard.supported() && !DnsGuard.isFiltered(this) ->
+                    "The adult content filter (Private DNS) is off. Turn it on again."
                 else -> null
             }
         )

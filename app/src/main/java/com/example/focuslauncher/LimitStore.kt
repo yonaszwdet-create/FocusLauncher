@@ -153,6 +153,11 @@ class LimitStore(context: Context) {
         meta.edit().putStringSet("exempt", set).apply()
     }
 
+    /** Warn when the adult content filter (Private DNS) is not on. */
+    var dnsGuard: Boolean
+        get() = meta.getBoolean("dnsGuard", false)
+        set(value) = meta.edit().putBoolean("dnsGuard", value).apply()
+
     // ---- PIN lock ----
 
     fun hasPin(): Boolean = meta.contains("pinHash")

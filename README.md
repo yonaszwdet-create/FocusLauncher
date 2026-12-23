@@ -107,3 +107,22 @@ After installing, if Accessibility is greyed out: Settings > Apps > Focus Limits
 
 None of this stops someone who really wants to get around it (for example clearing the app's data in Android Settings).
 For stronger control use Google Family Link on the phone.
+
+## Block adult content in all apps
+
+The **Block adult content in all apps** card helps you set Android's **Private DNS** to a filtering DNS service
+(Android 9 or newer). It works in every browser and app at once, with no extra permission.
+
+Options (Private DNS hostname):
+
+- Cloudflare Family: `family.cloudflare-dns.com` (blocks malware and adult content)
+- CleanBrowsing Adult filter: `adult-filter-dns.cleanbrowsing.org`
+- CleanBrowsing Family filter: `family-filter-dns.cleanbrowsing.org`
+
+Tap **Copy the name and open Settings**, then: Settings > Connections > More connection settings > Private DNS >
+Private DNS provider hostname > paste > Save. The card shows whether the filter is on, and with **Warn me if the filter is turned off**
+a notification appears if it is switched off later.
+
+Limits: it blocks by website name, so it cannot filter single posts or videos inside sites and apps that also allow other
+content (such as social media feeds). An app or VPN that uses its own DNS can bypass it. In Chrome, check
+Settings > Privacy and security > Use secure DNS is not set to a different provider.

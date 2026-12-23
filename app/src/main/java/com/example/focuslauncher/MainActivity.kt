@@ -347,6 +347,72 @@ private fun PinDialog(
 }
 
 @Composable
+private fun AdultCard(
+    filtered: Boolean,
+    selected: String,
+    guardOn: Boolean,
+    onSelect: (String) -> Unit,
+    onGuard: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp)
+            .background(Color(0xFF1C1B1F), RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Block adult content in all apps", color = Color.White, style = MaterialTheme.typography.titleMedium)
+        if (!DnsGuard.supported()) {
+            Text(
+                "This needs Android 9 or newer.",
+                color = Color(0xFFE57373),
+                style = MaterialTheme.typography.bodySmall
+            )
+            return@Column
+        }
+        Text(
+            if (filtered) "Filter is ON for this phone." else "Filter is OFF. Set it up below.",
+            color = if (filtered) Color(0xFF81C784) else Color(0xFFFFB74D),
+            style = MaterialTheme.typography.titleSmall
+        )
+        Text(
+            "It uses a filtering DNS service in Android's Private DNS setting. It works in browsers and apps " +
+                "at once. It cannot see inside a post or video on a site that also allows other content.",
+            color = Color.Gray,
+            style = MaterialTheme.typography.bodySmall
+        )
+        for ((name, host) in DnsGuard.OPTIONS) {
+            if (host == selected) {
+                Button(onClick = { onSelect(host) }, modifier = Modifier.fillMaxWidth()) { Text(name) }
+            } else {
+                TextButton(onClick = { onSelect(host) }, modifier = Modifier.fillMaxWidth()) { Text(name) }
+            }
+        }
+        Text(
+            "Tap the button, then in Settings open Connections > More connection settings > Private DNS, " +
+                "choose Private DNS provider hostname, paste, and Save. The name is copied for you: $selected",
+            color = Color.Gray,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Button(
+            onClick = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Private DNS hostname", selected))
+                try {
+                    context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                } catch (_: Exception) {
+                    context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Copy the name and open Settings") }
+        VideoRow("Warn me if the filter is turned off", guardOn, onGuard)
+    }
+}
+
+@Composable
 private fun ProtectCard(
     hasPin: Boolean,
     adminActive: Boolean,
@@ -417,6 +483,9 @@ private fun MainScreen() {
     var hasPin by remember { mutableStateOf(store.hasPin()) }
     var adminActive by remember { mutableStateOf(false) }
     var pinAction by remember { mutableStateOf<String?>(null) }
+    var dnsOk by remember { mutableStateOf(false) }
+    var dnsHost by remember { mutableStateOf(DnsGuard.OPTIONS[0].second) }
+    var dnsGuardOn by remember { mutableStateOf(store.dnsGuard) }
     val adminComponent = remember { ComponentName(context, AdminReceiver::class.java) }
     val scope = rememberCoroutineScope()
 
@@ -430,6 +499,7 @@ private fun MainScreen() {
                 setup = loadedSetup
                 detox = DetoxInfo.from(store)
                 accessibilityOn = isVideoBlockerOn(context)
+                dnsOk = DnsGuard.isFiltered(context)
                 adminActive = (context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager)
                     .isAdminActive(adminComponent)
                 videoBlocks = store.videoBlocksToday()
@@ -494,6 +564,18 @@ private fun MainScreen() {
                             dpm.removeActiveAdmin(adminComponent)
                             adminActive = false
                         }
+                    }
+                )
+            }
+            item {
+                AdultCard(
+                    filtered = dnsOk,
+                    selected = dnsHost,
+                    guardOn = dnsGuardOn,
+                    onSelect = { dnsHost = it },
+                    onGuard = {
+                        dnsGuardOn = it
+                        store.dnsGuard = it
                     }
                 )
             }
