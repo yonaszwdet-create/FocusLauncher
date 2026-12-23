@@ -96,3 +96,14 @@ After installing, if Accessibility is greyed out: Settings > Apps > Focus Limits
   and/or **Only on certain dates** (from one date to another). Outside those times, videos are not blocked.
 - **Detox:** under "Or choose the dates", pick the first and last day and tap **Start detox on these dates**. A start date in the
   future schedules the detox. **Lock only at certain hours of the day** limits the lock to, for example, working hours.
+
+## Protect my settings
+
+- **PIN lock:** the app asks for a PIN every time it is opened. Limits, schedules, detox and the switches cannot be changed
+  without it. After 5 wrong tries entering a PIN is paused (30 seconds, longer each time). Turning the lock off asks for the PIN.
+  A forgotten PIN can only be removed by clearing the app's data, which also erases all settings.
+- **Uninstall protection:** makes the app a device administrator, so Android will not uninstall it until that is turned off first.
+- **Permission alert:** if usage access or display over other apps is switched off, a loud notification says the app is not working.
+
+None of this stops someone who really wants to get around it (for example clearing the app's data in Android Settings).
+For stronger control use Google Family Link on the phone.

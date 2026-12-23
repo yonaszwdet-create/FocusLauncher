@@ -153,6 +153,50 @@ class LimitStore(context: Context) {
         meta.edit().putStringSet("exempt", set).apply()
     }
 
+    // ---- PIN lock ----
+
+    fun hasPin(): Boolean = meta.contains("pinHash")
+
+    private fun hashPin(salt: String, pin: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest((salt + pin).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    fun setPin(pin: String) {
+        val bytes = ByteArray(16)
+        java.security.SecureRandom().nextBytes(bytes)
+        val salt = bytes.joinToString("") { "%02x".format(it) }
+        meta.edit()
+            .putString("pinSalt", salt)
+            .putString("pinHash", hashPin(salt, pin))
+            .putInt("pinFails", 0)
+            .putLong("pinLockUntil", 0L)
+            .apply()
+    }
+
+    fun checkPin(pin: String): Boolean {
+        val salt = meta.getString("pinSalt", null) ?: return false
+        val ok = hashPin(salt, pin) == meta.getString("pinHash", null)
+        if (ok) meta.edit().putInt("pinFails", 0).apply()
+        return ok
+    }
+
+    fun clearPin() {
+        meta.edit().remove("pinHash").remove("pinSalt").putInt("pinFails", 0).apply()
+    }
+
+    fun pinLockedUntil(): Long = meta.getLong("pinLockUntil", 0L)
+
+    /** After every 5 wrong tries, entering a PIN is paused for longer each time. */
+    fun registerFailedPin() {
+        val fails = meta.getInt("pinFails", 0) + 1
+        val editor = meta.edit().putInt("pinFails", fails)
+        if (fails % 5 == 0) {
+            editor.putLong("pinLockUntil", System.currentTimeMillis() + 30_000L * (fails / 5))
+        }
+        editor.apply()
+    }
+
     // ---- Schedules: hours of the day and dates ----
 
     data class Schedule(

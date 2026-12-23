@@ -66,7 +66,16 @@ class MonitorService : Service() {
     }
 
     private fun check() {
-        if (!UsageHelper.hasUsageAccess(this)) return
+        val usage = UsageHelper.hasUsageAccess(this)
+        setWarning(
+            when {
+                !usage -> "Usage access is off, so limits are not working. Turn it on again."
+                !Settings.canDrawOverlays(this) ->
+                    "Display over other apps is off, so blocking is not working. Turn it on again."
+                else -> null
+            }
+        )
+        if (!usage) return
         val snapshot = UsageHelper.snapshot(this)
         val pkg = snapshot.foreground
 
@@ -118,6 +127,32 @@ class MonitorService : Service() {
             }
         }
         goHome()
+    }
+
+    private var warned = false
+
+    /** Shows a loud notification while a permission the app needs has been switched off. */
+    private fun setWarning(text: String?) {
+        if ((text != null) == warned) return
+        warned = text != null
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (text == null) {
+            manager.cancel(WARNING_ID)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel("warning", "Warnings", NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
+        manager.notify(
+            WARNING_ID,
+            Notification.Builder(this, "warning")
+                .setContentTitle("Focus Limits is not working")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .build()
+        )
     }
 
     private fun labelOf(pkg: String): String = try {
@@ -226,6 +261,7 @@ class MonitorService : Service() {
     companion object {
         private const val CHANNEL_ID = "monitor"
         private const val NOTIFICATION_ID = 1
+        private const val WARNING_ID = 2
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, MonitorService::class.java))

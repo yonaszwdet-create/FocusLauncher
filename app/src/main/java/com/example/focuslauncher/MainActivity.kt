@@ -3,6 +3,7 @@ package com.example.focuslauncher
 import android.Manifest
 import android.content.ComponentName
 import android.app.DatePickerDialog
+import android.app.admin.DevicePolicyManager
 import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -38,12 +39,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,10 +54,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import java.text.SimpleDateFormat
@@ -71,7 +76,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                MainScreen()
+                Gate()
             }
         }
     }
@@ -202,6 +207,188 @@ private fun load(context: Context, store: LimitStore): Pair<List<AppState>, Setu
 }
 
 @Composable
+private fun Gate() {
+    val context = LocalContext.current
+    val store = remember { LimitStore(context) }
+    var unlocked by rememberSaveable { mutableStateOf(!store.hasPin()) }
+
+    // Lock again every time the app is left, so a PIN is needed each time it is opened.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && store.hasPin()) unlocked = false
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    if (unlocked || !store.hasPin()) MainScreen() else PinScreen(store) { unlocked = true }
+}
+
+@Composable
+private fun PinScreen(store: LimitStore, onUnlocked: () -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("Focus Limits", color = Color.White, style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "Enter your PIN",
+            color = Color.Gray,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+        )
+        OutlinedTextField(
+            value = pin,
+            onValueChange = {
+                pin = it.filter(Char::isDigit).take(8)
+                error = ""
+            },
+            label = { Text("PIN") },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            singleLine = true
+        )
+        if (error.isNotEmpty()) {
+            Text(
+                error,
+                color = Color(0xFFE57373),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
+        Button(
+            onClick = {
+                val wait = store.pinLockedUntil() - System.currentTimeMillis()
+                if (wait > 0) {
+                    error = "Too many wrong tries. Wait ${wait / 1000 + 1} seconds."
+                } else if (store.checkPin(pin)) {
+                    onUnlocked()
+                } else {
+                    store.registerFailedPin()
+                    pin = ""
+                    error = "Wrong PIN"
+                }
+            },
+            modifier = Modifier.padding(top = 16.dp)
+        ) { Text("Unlock") }
+    }
+}
+
+@Composable
+private fun PinDialog(
+    title: String,
+    askNew: Boolean,
+    store: LimitStore,
+    onDismiss: () -> Unit,
+    onOk: (String) -> Unit
+) {
+    var pin by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { pin = it.filter(Char::isDigit).take(8); error = "" },
+                    label = { Text(if (askNew) "New PIN (4 to 8 digits)" else "PIN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true
+                )
+                if (askNew) {
+                    OutlinedTextField(
+                        value = again,
+                        onValueChange = { again = it.filter(Char::isDigit).take(8); error = "" },
+                        label = { Text("Type it again") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true
+                    )
+                }
+                if (error.isNotEmpty()) {
+                    Text(error, color = Color(0xFFE57373), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (askNew) {
+                    when {
+                        pin.length < 4 -> error = "Use at least 4 digits"
+                        pin != again -> error = "The two PINs are different"
+                        else -> onOk(pin)
+                    }
+                } else {
+                    val wait = store.pinLockedUntil() - System.currentTimeMillis()
+                    if (wait > 0) {
+                        error = "Too many wrong tries. Wait ${wait / 1000 + 1} seconds."
+                    } else if (store.checkPin(pin)) {
+                        onOk(pin)
+                    } else {
+                        store.registerFailedPin()
+                        pin = ""
+                        error = "Wrong PIN"
+                    }
+                }
+            }) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun ProtectCard(
+    hasPin: Boolean,
+    adminActive: Boolean,
+    onPin: (Boolean) -> Unit,
+    onAdmin: (Boolean) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp)
+            .background(Color(0xFF1C1B1F), RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Protect my settings", color = Color.White, style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("PIN lock", color = Color.White, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "The app asks for a PIN every time it is opened, so limits, schedules and detox " +
+                        "cannot be changed without it. Tip: let someone you trust choose the PIN.",
+                    color = Color.Gray,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(checked = hasPin, onCheckedChange = onPin)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Uninstall protection", color = Color.White, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Android will not uninstall the app until this is turned off first.",
+                    color = Color.Gray,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(checked = adminActive, onCheckedChange = onAdmin)
+        }
+    }
+}
+
+@Composable
 private fun MainScreen() {
     val context = LocalContext.current
     val store = remember { LimitStore(context) }
@@ -227,6 +414,10 @@ private fun MainScreen() {
     var logCount by remember { mutableIntStateOf(0) }
     var videoSchedule by remember { mutableStateOf(store.schedule("video")) }
     var detoxSchedule by remember { mutableStateOf(store.schedule("detox")) }
+    var hasPin by remember { mutableStateOf(store.hasPin()) }
+    var adminActive by remember { mutableStateOf(false) }
+    var pinAction by remember { mutableStateOf<String?>(null) }
+    val adminComponent = remember { ComponentName(context, AdminReceiver::class.java) }
     val scope = rememberCoroutineScope()
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -239,6 +430,8 @@ private fun MainScreen() {
                 setup = loadedSetup
                 detox = DetoxInfo.from(store)
                 accessibilityOn = isVideoBlockerOn(context)
+                adminActive = (context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager)
+                    .isAdminActive(adminComponent)
                 videoBlocks = store.videoBlocksToday()
                 usedMin = (store.videoUsedMs() / 60_000L).toInt()
                 logCount = store.fbLogCount()
@@ -279,6 +472,31 @@ private fun MainScreen() {
         }
 
         LazyColumn(modifier = Modifier.weight(1f)) {
+            item {
+                ProtectCard(
+                    hasPin = hasPin,
+                    adminActive = adminActive,
+                    onPin = { on -> pinAction = if (on) "set" else "off" },
+                    onAdmin = { on ->
+                        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                        if (on) {
+                            context.startActivity(
+                                Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                                    .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
+                                    .putExtra(
+                                        DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                        "Stops Focus Limits from being uninstalled by accident or in a weak moment."
+                                    )
+                            )
+                        } else if (hasPin) {
+                            pinAction = "admin-off"
+                        } else {
+                            dpm.removeActiveAdmin(adminComponent)
+                            adminActive = false
+                        }
+                    }
+                )
+            }
             item {
                 DetoxCard(
                     detox = detox,
@@ -383,6 +601,40 @@ private fun MainScreen() {
             items(apps, key = { it.app.pkg }) { state ->
                 AppItem(state, onClick = { editing = state })
             }
+        }
+    }
+
+    when (pinAction) {
+        "set" -> PinDialog(
+            title = "Set a PIN",
+            askNew = true,
+            store = store,
+            onDismiss = { pinAction = null }
+        ) {
+            store.setPin(it)
+            hasPin = true
+            pinAction = null
+        }
+        "off" -> PinDialog(
+            title = "Enter your PIN to turn the lock off",
+            askNew = false,
+            store = store,
+            onDismiss = { pinAction = null }
+        ) {
+            store.clearPin()
+            hasPin = false
+            pinAction = null
+        }
+        "admin-off" -> PinDialog(
+            title = "Enter your PIN to allow uninstalling",
+            askNew = false,
+            store = store,
+            onDismiss = { pinAction = null }
+        ) {
+            (context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager)
+                .removeActiveAdmin(adminComponent)
+            adminActive = false
+            pinAction = null
         }
     }
 
